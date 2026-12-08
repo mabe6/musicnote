@@ -1,0 +1,86 @@
+import unittest
+
+import timing
+
+
+def values(chain):
+    return [c.value_cs for c in chain]
+
+
+class SongTimeTest(unittest.TestCase):
+    def test_constant_tempo(self):
+        self.assertAlmostEqual(timing.song_time(32, 16.0, {}), 2.0)
+
+    def test_tempo_change_on_empty_tick_splits_the_gap(self):
+        # 5 ticks at 10 t/s, then 5 ticks at 20 t/s
+        self.assertAlmostEqual(timing.song_time(10, 10.0, {5: 20.0}), 0.75)
+
+    def test_non_positive_tempo_change_is_ignored(self):
+        self.assertAlmostEqual(timing.song_time(10, 10.0, {5: 0.0}), 1.0)
+
+
+class PlanChainTest(unittest.TestCase):
+    def test_rounds_from_song_start_so_error_does_not_add_up(self):
+        # tick = 0.0625 s; per-delay rounding down would give 0.06 each and drift
+        ticks = {t: [40] for t in range(200)}
+        chain = timing.plan_chain(ticks, 16.0, {})
+        self.assertEqual(set(values(chain)), {6, 7})
+        self.assertEqual(sum(values(chain)), round(200 / 16 * 100))
+
+    def test_exact_005_tick_has_no_float_floor_error(self):
+        chain = timing.plan_chain({t: [40] for t in range(50)}, 20.0, {})
+        self.assertEqual(set(values(chain)), {5})
+
+    def test_gap_over_10_s_is_split_into_filler_delays(self):
+        chain = timing.plan_chain({0: [40], 15: [40]}, 1.0, {})
+        self.assertEqual([c.tick for c in chain], [0, None, 15])
+        self.assertEqual(values(chain), [100, 750, 750])
+
+    def test_tick_shorter_than_005_uses_minimum_and_catches_up_later(self):
+        # 30 t/s: targets 3.3, 6.7, 36.7 cs
+        chain = timing.plan_chain({0: [40], 1: [40], 10: [40]}, 30.0, {})
+        self.assertEqual(values(chain), [5, 5, 27])
+
+    def test_every_value_is_in_game_range(self):
+        ticks = {0: [40], 1: [40], 2: [40], 400: [40], 401: [40]}
+        for tempo in (1.0, 5.93, 16.0, 30.0):
+            for v in values(timing.plan_chain(ticks, tempo, {})):
+                self.assertTrue(5 <= v <= 1000, (tempo, v))
+
+    def test_zero_tempo_is_rejected(self):
+        with self.assertRaises(ValueError):
+            timing.plan_chain({0: [40]}, 0.0, {})
+
+
+class PlanBatchesTest(unittest.TestCase):
+    def test_one_batch_per_note_and_slot_biggest_note_first(self):
+        notes = {0: [40, 33, 33], 15: [33]}
+        chain = timing.plan_chain(notes, 1.0, {})  # cells: tick 0, filler, tick 15
+        batches = timing.plan_batches(chain, notes)
+        self.assertEqual(
+            [(b.note, b.slot, b.cells, b.connections_before) for b in batches],
+            [("F#0", 0, [0, 2], 0), ("F#0", 1, [0], 2), ("C#7", 0, [0], 3)],
+        )
+
+
+class Tool6GroupsTest(unittest.TestCase):
+    def test_groups_by_value_in_order_of_first_cell(self):
+        chain = [timing.Cell(7, 0), timing.Cell(6, 1), timing.Cell(7, 2), timing.Cell(6, None)]
+        self.assertEqual(timing.tool6_groups(chain), [(7, [0, 2]), (6, [1, 3])])
+
+
+class CellAtTimeTest(unittest.TestCase):
+    def test_finds_nearest_cell_by_time_heard_in_game(self):
+        chain = [timing.Cell(10, 0), timing.Cell(10, 1), timing.Cell(10, 2)]  # plays at 0.1, 0.2, 0.3 s
+        self.assertEqual(timing.cell_at_time(chain, 0.21), 1)
+        self.assertEqual(timing.cell_at_time(chain, 0.27), 2)
+        self.assertEqual(timing.cell_at_time(chain, 85.0), 2)
+
+
+class WaitTest(unittest.TestCase):
+    def test_wait_after_note(self):
+        self.assertAlmostEqual(timing.wait_after_note(0.5, 0.001, 0.0001, 300, 2000), 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
