@@ -139,3 +139,16 @@ def grid_points(top_left, bottom_right, columns, rows, count, skew_x=0.0, skew_y
 def wait_after_note(base_s, per_cell_s, per_connection_s, cells_in_batch, connections_before):
     """Czekanie po kliku w nutę: baza + a × delaye w partii + b × połączenia już w budowie."""
     return base_s + per_cell_s * cells_in_batch + per_connection_s * connections_before
+
+
+def build_seconds(batches, frame_s, base_s, per_cell_s, per_connection_s):
+    """Przewidywany czas budowy: klik = 3 klatki, Ctrl (wciśnij i puść) = 4, plus czekanie po nucie."""
+    return sum((len(b.cells) + 1) * 3 * frame_s + (4 * frame_s if len(b.cells) > 1 else 0)
+               + wait_after_note(base_s, per_cell_s, per_connection_s, len(b.cells), b.connections_before)
+               for b in batches)
+
+
+def delay_seconds(groups, frame_s, value_wait_s):
+    """Grupa narzędzia 6: 6 klawiszy po 2 klatki, czekanie przed polem, kliki w delaye i pole, Shift."""
+    return sum(12 * frame_s + value_wait_s + (len(cells) + 1) * 3 * frame_s
+               + (4 * frame_s if len(cells) > 1 else 0) for _, cells in groups)

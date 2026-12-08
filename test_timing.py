@@ -119,6 +119,18 @@ class GridPointsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             timing.grid_points((0, 0), (100, 50), 2, 2, 5)
 
+class EstimateTest(unittest.TestCase):
+    def test_build_time_counts_clicks_ctrl_and_waits(self):
+        batches = [timing.Batch("F#0", 0, [0, 1, 2], 0), timing.Batch("C#7", 0, [0], 3)]
+        # 10 FPS: a click is 3 frames = 0.3 s; Ctrl down + up = 4 frames
+        self.assertAlmostEqual(timing.build_seconds(batches, 0.1, 1.0, 0.0, 0.0),
+                               (4 * 0.3 + 0.4 + 1.0) + (2 * 0.3 + 1.0))
+
+    def test_delay_tool_time(self):
+        # per group: 6,6 + ctrl+v, enter + 6,6 = 6 keys of 2 frames, value wait, clicks on cells and value
+        self.assertAlmostEqual(timing.delay_seconds([(50, [0, 1])], 0.1, 0.6), 1.2 + 0.6 + 3 * 0.3 + 0.4)
+
+
 class WaitTest(unittest.TestCase):
     def test_wait_after_note(self):
         self.assertAlmostEqual(timing.wait_after_note(0.5, 0.001, 0.0001, 300, 2000), 1.0)
