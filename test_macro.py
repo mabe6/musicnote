@@ -267,5 +267,25 @@ class MacroTest(unittest.TestCase):
         self.assertEqual([e for e in events if e[0] == "click"], [])
 
 
+    def test_both_buttons_run_from_click_to_the_last_input(self):
+        class Now:  # the worker thread runs right away, in the test thread
+            def __init__(self, target, daemon):
+                self.start = target
+        real_thread, musicnote.threading.Thread = musicnote.threading.Thread, Now
+        try:
+            musicnote.minimize_on_play_var.set(False)
+            musicnote.output_text.delete("1.0", "end")
+            musicnote.play_song()
+            musicnote.run_set_delays()
+            musicnote.root.update()
+        finally:
+            musicnote.threading.Thread = real_thread
+        text = musicnote.output_text.get("1.0", "end")
+        self.assertIn("Build done", text)
+        self.assertIn("applied 1.00 to 1 delays", text)
+        self.assertNotIn("Error", text)
+        self.assertFalse(musicnote.is_building or musicnote.is_setting_delays)
+
+
 if __name__ == "__main__":
     unittest.main()
