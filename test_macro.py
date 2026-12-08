@@ -34,6 +34,8 @@ class FakeClock:
     def time(self):
         return self.now
 
+    perf_counter = time
+
 
 class MacroTest(unittest.TestCase):
     @classmethod
@@ -65,7 +67,13 @@ class MacroTest(unittest.TestCase):
         musicnote._send_input_mouse = self.mouse
         musicnote._tk_call_sync = lambda func: func()
         musicnote.current_tool = None
-        musicnote.stop_play = False
+        musicnote.stop_event.clear()
+        self.window = (7, "Roblox")
+        musicnote.foreground_window = lambda: self.window
+        musicnote.client_bounds = lambda hwnd: (0, 0, 800, 600)
+        musicnote.get_cursor_pos = lambda: self.cursor or (500, 500)
+        musicnote.COUNTDOWN_S = 0
+        musicnote.guard = musicnote.make_guard(7)
         self.settings = musicnote._start_settings()
         events.clear()
 
@@ -104,11 +112,8 @@ class MacroTest(unittest.TestCase):
     def test_wait_after_note_grows_with_batch_size_and_connections(self):
         self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0)
         waits = []
-        musicnote._interruptible_sleep = lambda s: waits.append(s)
-        try:
-            musicnote.play_song_thread(self.settings)
-        finally:
-            musicnote._interruptible_sleep = ORIGINAL_SLEEP
+        musicnote.guard.wait = lambda s: waits.append(s) if s >= 1.0 else None
+        musicnote.play_song_thread(self.settings)
         self.assertAlmostEqual(waits[0], 1.0 + 3 * 0.1)             # 3 delaye, 0 połączeń
         self.assertAlmostEqual(waits[1], 1.0 + 1 * 0.1 + 3 * 0.01)  # 1 delay, 3 połączenia
 
@@ -122,8 +127,45 @@ class MacroTest(unittest.TestCase):
                                  ("down", "shift"), ("click", (250, 150)), ("up", "shift"),
                                  ("click", (900, 900))])
 
+    def stop_after_clicks(self, count, action):
+        """Run action() once the count-th click has happened."""
+        original = self.mouse
 
-ORIGINAL_SLEEP = musicnote._interruptible_sleep
+        def mouse(x, y, flags):
+            original(x, y, flags)
+            if flags == musicnote.MOUSEEVENTF_LEFTUP and sum(e[0] == "click" for e in events) == count:
+                action()
+        musicnote._send_input_mouse = mouse
+
+    def test_f7_during_selection_stops_without_another_click_and_releases_ctrl(self):
+        self.stop_after_clicks(2, musicnote._on_f7)
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(sum(e[0] == "click" for e in events), 2)
+        self.assertEqual(events[-1], ("up", "ctrl"))
+
+    def test_f7_handler_never_releases_keys_under_the_running_click(self):
+        # releasing Ctrl from the hotkey thread could turn the next click into a plain, connecting click
+        musicnote._on_f7()
+        self.assertEqual(events, [])
+
+    def test_focus_loss_stops_the_run(self):
+        self.stop_after_clicks(1, lambda: setattr(self, "window", (9, "Discord")))
+        with self.assertRaisesRegex(musicnote.Interrupted, "focus"):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(sum(e[0] == "click" for e in events), 1)
+
+    def test_run_does_not_click_anything_before_the_job(self):
+        seen = []
+        musicnote._run_job("Test", lambda: seen.extend(events))
+        self.assertEqual(seen, [])
+
+    def test_run_does_not_start_unless_roblox_is_in_front(self):
+        self.window = (9, "Discord")
+        ran = []
+        musicnote._run_job("Test", lambda: ran.append(1))
+        self.assertEqual(ran, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ import math
 import time
 
 import timing
+from guards import Guard, Interrupted
 # ---------------- Windows constants ----------------
 GWL_EXSTYLE = -20
 WS_EX_LAYERED     = 0x00080000
@@ -56,6 +57,10 @@ KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Ente
 frame_s = 1 / 30
 nudge_px = 2.4
 
+COUNTDOWN_S = 5       # time to switch to Roblox before a run starts
+stop_event = threading.Event()  # F7
+guard = None          # Guard of the running job: every wait and click goes through it
+
 # Active hotbar tool (1-9). Tracked so equip_tool() only presses a key when the tool actually changes.
 current_tool = None
 
@@ -78,7 +83,6 @@ overlay_shown = False
 columns_override = None
 rows_override = None
 notes_by_tick = {}  # tick -> list of NBS keys (only 33..57, no Tempo Changer)
-stop_play = False
 last_overlay_mapping = None
 # Screen position of every delay cell (len = len(chain)) or None
 tick_positions = None
@@ -121,38 +125,52 @@ def _tk_call_sync(func, timeout=2.0):
         finally:
             done.set()
     root.after(0, _wrapper)
-    done.wait(timeout)
+    if not done.wait(timeout):
+        raise Interrupted("the app window did not respond (clipboard)")
 
-def _interruptible_sleep(seconds, chunk=0.05):
-    """Sleep in small increments, returning EARLY if stop_play (F7) gets set
-    partway through. Used for the longer waits inside the automation loops
-    (Tool 6 UI open delay, Delay Timer UI focus wait, post-connect wait) so
-    F7 actually takes effect within a fraction of a second instead of the
-    thread finishing whatever multi-second sleep it happened to be in.
-    """
-    end = time.time() + max(0.0, seconds)
-    while time.time() < end:
-        if stop_play:
-            return
-        time.sleep(min(chunk, max(0.0, end - time.time())))
+def _log(msg):
+    """Show a line in the output box; safe from any thread."""
+    root.after(0, lambda: (output_text.insert(tk.END, msg), output_text.see(tk.END)))
 
 def equip_tool(n):
     """Press hotbar key n only if it isn't already the active tool.
-    Resets current_tool to None on F7 stop so the next call always re-equips.
+    Reset current_tool to None at the start of every run so the key is really pressed.
     """
     global current_tool
     if current_tool == n:
         return
-    try:
-        _press(str(n))
-        current_tool = n
-    except Exception:
-        pass
+    _press(str(n))
+    current_tool = n
 
 def _press(key):
     """Press and release a key, then give the game KEY_FRAMES frames to take it."""
+    guard.check()
     keyboard.press_and_release(key)
-    time.sleep(KEY_FRAMES * frame_s)
+    guard.wait(KEY_FRAMES * frame_s)
+
+def foreground_window():
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    hwnd = user32.GetForegroundWindow()
+    title = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(wintypes.HWND(hwnd), title, len(title))
+    return int(hwnd or 0), title.value
+
+def client_bounds(hwnd):
+    """Client edges of a window in screen coordinates (as in the painter's windows.py)."""
+    user32 = ctypes.windll.user32
+    rect = wintypes.RECT()
+    origin = wintypes.POINT(0, 0)
+    if not (user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+            and user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin))):
+        raise ctypes.WinError()
+    return origin.x, origin.y, origin.x + rect.right, origin.y + rect.bottom
+
+def make_guard(hwnd):
+    width, height = get_screen_size()
+    return Guard(stop_event, window=hwnd, foreground=foreground_window, bounds=client_bounds,
+                 cursor=get_cursor_pos, sleep=time.sleep, clock=time.perf_counter,
+                 corners=((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)))
 
 def get_cursor_pos():
     pt = wintypes.POINT()
@@ -742,9 +760,10 @@ def move_and_click_abs(x, y):
     then click. Every step lasts whole frames (1 / FPS) so the game takes it in its input step.
     """
     for px in (x + nudge_px, x):
+        guard.check()
         ax, ay = to_absolute_coords(px, y)
         _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
-        time.sleep(WIGGLE_FRAMES * frame_s)
+        guard.wait(WIGGLE_FRAMES * frame_s)  # ends with a check, right before the press
     _send_input_mouse(0, 0, MOUSEEVENTF_LEFTDOWN)
     try:
         time.sleep(HOLD_FRAMES * frame_s)
@@ -755,29 +774,23 @@ def move_and_click_abs(x, y):
 # ---------------- Delay tool automation ----------------
 
 def _hold_key_and_click(key, points):
-    """Click every point with `key` held down (Ctrl / Shift multi-select); stops early on F7."""
+    """Click every point with `key` held down (Ctrl / Shift multi-select)."""
+    guard.check()
     keyboard.press(key)
     try:
-        time.sleep(KEY_FRAMES * frame_s)
+        guard.wait(KEY_FRAMES * frame_s)
         for x, y in points:
-            if stop_play:
-                break
             move_and_click_abs(x, y)
     finally:
-        # Always release — even if stop_play fired or an exception occurred
-        try:
-            keyboard.release(key)
-        except Exception:
-            pass
-    time.sleep(KEY_FRAMES * frame_s)
+        keyboard.release(key)  # also when the guard stops the run
+    guard.wait(KEY_FRAMES * frame_s)
 
 
 def apply_delay_tool(settings):
     """Use the in-game delay tool (slot 6 / Delay Timer UI) to set delay times on all delay
     blocks: one pass per value (timing.tool6_groups), Shift-click to select, paste the value.
     """
-    def _log(msg):
-        root.after(0, lambda m=msg: output_text.insert(tk.END, m))
+    global current_tool
 
     if not chain or tick_positions is None:
         _log("No delay cells or positions; delay tool step skipped.\n")
@@ -786,20 +799,14 @@ def apply_delay_tool(settings):
         _log("Delay Timer UI position not captured; delay tool step skipped.\n")
         return
 
+    current_tool = None
     equip_tool(6)
-    _interruptible_sleep(settings["tool6_open_s"])
-    if stop_play:
-        _log("Delay tool aborted by user.\n")
-        return
+    guard.wait(settings["tool6_open_s"])
 
     groups = timing.tool6_groups(chain)
     _log(f"Delay tool: {len(groups)} delay group(s) to apply.\n")
 
     for value_cs, cells in groups:
-        if stop_play:
-            _log("Delay tool aborted by user.\n")
-            return
-
         # Press 6 twice to deselect the previous group and re-arm the tool
         _press('6')
         _press('6')
@@ -808,24 +815,14 @@ def apply_delay_tool(settings):
         if len(cells) > 1:
             _hold_key_and_click('shift', [tick_positions[i] for i in cells[1:]])
 
-        if stop_play:
-            _log("Delay tool aborted by user during selection.\n")
-            return
-
         # Focus the Delay Timer UI, paste value, press Enter
-        _interruptible_sleep(settings["value_wait_s"])
-        if stop_play:
-            _log("Delay tool aborted by user.\n")
-            return
+        guard.wait(settings["value_wait_s"])
         move_and_click_abs(*delay_tool_pos)
 
         value_str = f"{value_cs / 100:.2f}"
 
-        # Clipboard access must go through the main thread (Tk requirement),
-        # and it has to FINISH before ctrl+v fires right below -- so this is
-        # a blocking dispatch (_tk_call_sync), not a fire-and-forget
-        # root.after(), which could otherwise race the paste against an
-        # empty/stale clipboard.
+        # Clipboard access must go through the main thread (Tk requirement), and it has to
+        # FINISH before ctrl+v fires right below, so this is a blocking dispatch.
         def _set_clipboard(v=value_str):
             root.clipboard_clear()
             root.clipboard_append(v)
@@ -848,34 +845,51 @@ def play_song_thread(settings):
     """
     global current_tool
 
-    def _log(msg):
-        root.after(0, lambda m=msg: output_text.insert(tk.END, m))
-
     current_tool = None  # force real re-equip at start of every new build, ignore stale cache
     batches = timing.plan_batches(chain, notes_by_tick)
     equip_tool(4)
 
     for n, batch in enumerate(batches, 1):
-        if stop_play:
-            _log("Stopped.\n")
-            return
         _log(f"[{n}/{len(batches)}] {batch.note} #{batch.slot + 1}: {len(batch.cells)} delay(s), "
              f"{batch.connections_before} connection(s) already in the build\n")
-
-        move_and_click_abs(*tick_positions[batch.cells[0]])
-        if len(batch.cells) > 1:
-            _hold_key_and_click('ctrl', [tick_positions[i] for i in batch.cells[1:]])
-        if stop_play:
-            _log("Stopped during selection — some delays may still be selected.\n")
-            return
-
-        move_and_click_abs(*note_positions[batch.note][batch.slot])
-        _interruptible_sleep(timing.wait_after_note(
+        try:
+            move_and_click_abs(*tick_positions[batch.cells[0]])
+            if len(batch.cells) > 1:
+                _hold_key_and_click('ctrl', [tick_positions[i] for i in batch.cells[1:]])
+            move_and_click_abs(*note_positions[batch.note][batch.slot])
+        except Interrupted:
+            _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
+                 "in game before clicking any delay with tool 4.\n")
+            raise
+        guard.wait(timing.wait_after_note(
             settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
             len(batch.cells), batch.connections_before))
 
     _log("Build done. Use 'Set Delays' to apply timing.\n")
 
+
+def _run_job(label, job):
+    """Count down, make sure Roblox is in front, then run job() under a Guard (worker thread).
+    Nothing is clicked before job(): a stray click with tool 4 could connect or disconnect."""
+    global guard
+    for remaining in range(COUNTDOWN_S, 0, -1):
+        _log(f"{label} in {remaining}...  switch to Roblox, tool NOT in hand  (F7 cancels)\n")
+        if stop_event.wait(1.0):
+            break
+    if stop_event.is_set():
+        _log("Cancelled before start.\n")
+        return
+    hwnd, title = foreground_window()
+    if "roblox" not in title.lower():
+        _log("Not started: Roblox was not the active window after the countdown.\n")
+        return
+    try:
+        guard = make_guard(hwnd)
+        job()
+    except Interrupted as e:
+        _log(f"STOPPED: {e}.\n")
+    except Exception as e:
+        _log(f"Error, run stopped: {e!r}\n")
 
 def _grid_preflight_warnings():
     """Shared grid-related checks used by both Make Song and Set Delays.
@@ -915,7 +929,7 @@ def _start_settings():
 
 
 def play_song():
-    global stop_play, is_building
+    global is_building
 
     if is_building:
         output_text.insert(tk.END, "Still finishing previous run — please wait a moment before restarting.\n")
@@ -968,36 +982,16 @@ def play_song():
         except Exception:
             pass
 
-    stop_play = False
+    stop_event.clear()
 
-    # ---------------- Live countdown in output (runs in thread) ----------------
-    def _countdown_then_play():
+    def _worker():
         global is_building
         try:
-            if stop_play:
-                root.after(0, lambda: output_text.insert(tk.END, "Cancelled before start.\n"))
-                return
-            if tick_positions and len(tick_positions) > 0:
-                x, y = tick_positions[0]
-                move_and_click_abs(x, y)
-                time.sleep(0.1)
-
-            for remaining in range(5, 0, -1):
-                if stop_play:
-                    root.after(0, lambda: output_text.insert(tk.END, "Countdown cancelled.\n"))
-                    root.after(0, lambda: output_text.see(tk.END))
-                    return
-                msg = f"Starting in {remaining}...  (press F7 to cancel)\n"
-                root.after(0, lambda m=msg: (output_text.insert(tk.END, m), output_text.see(tk.END)))
-                time.sleep(1.0)
-            if not stop_play:
-                root.after(0, lambda: (output_text.insert(tk.END, "GO!\n"), output_text.see(tk.END)))
-                play_song_thread(settings)
+            _run_job("Make Song", lambda: play_song_thread(settings))
         finally:
             is_building = False
 
-    threading.Thread(target=_countdown_then_play, daemon=True).start()
-
+    threading.Thread(target=_worker, daemon=True).start()
 # ---------------- GUI construction (compact) ----------------
 root = tk.Tk()
 root.title("Music macro v2.1")
@@ -1180,7 +1174,7 @@ status_label = tk.Label(root, textvariable=overlay_status_var)
 status_label.pack(side="left", padx=6)
 
 def run_set_delays():
-    global stop_play, is_setting_delays
+    global is_setting_delays
 
     if is_building:
         output_text.insert(tk.END, "Make Song is currently running — please wait for it to finish first.\n")
@@ -1218,7 +1212,7 @@ def run_set_delays():
     # during the 5s countdown must not be able to start a second run).
     is_setting_delays = True
 
-    stop_play = False
+    stop_event.clear()
 
     if minimize_on_play_var.get():
         try:
@@ -1226,36 +1220,14 @@ def run_set_delays():
         except Exception:
             pass
 
-    def _countdown_then_delays():
+    def _worker():
         global is_setting_delays
         try:
-            if stop_play:
-                root.after(0, lambda: output_text.insert(tk.END, "Cancelled before start.\n"))
-                return
-            if tick_positions and len(tick_positions) > 0:
-                x, y = tick_positions[0]
-                move_and_click_abs(x, y)
-                time.sleep(0.1)
-
-            for remaining in range(5, 0, -1):
-                if stop_play:
-                    root.after(0, lambda: output_text.insert(tk.END, "Countdown cancelled.\n"))
-                    return
-                msg = f"Set Delays in {remaining}...  (press F7 to cancel)\n"
-                root.after(0, lambda m=msg: (output_text.insert(tk.END, m), output_text.see(tk.END)))
-                time.sleep(1.0)
-            if not stop_play:
-                equip_tool(6)
-                root.after(0, lambda: (output_text.insert(tk.END, "Setting delays now!\n"), output_text.see(tk.END)))
-                try:
-                    apply_delay_tool(settings)
-                except Exception as e:
-                    root.after(0, lambda err=e: output_text.insert(tk.END, f"Delay tool error: {err}\n"))
+            _run_job("Set Delays", lambda: apply_delay_tool(settings))
         finally:
             is_setting_delays = False
 
-    threading.Thread(target=_countdown_then_delays, daemon=True).start()
-
+    threading.Thread(target=_worker, daemon=True).start()
 # ---------------- Bottom action row: Minimize / Set Delays / Play / Always-on-top ----------------
 minimize_on_play_var = tk.BooleanVar(value=True)
 tk.Checkbutton(root, text="Minimize on play", variable=minimize_on_play_var).pack(side="right", padx=4)
@@ -1301,6 +1273,8 @@ except Exception:
 
 def on_close():
     """Cleanly close the app and unhook global keyboard listeners."""
+    stop_event.set()
+    _release_stuck_keys()  # the worker thread dies with the app, maybe while holding a key
     try:
         keyboard.unhook_all()
     except Exception:
@@ -1318,16 +1292,12 @@ keyboard.on_press_key("f6", _f6_global_handler)
 
 # Register F7 handler for stopping playback (fixed)
 def _on_f7(e=None):
-    global stop_play, current_tool
-    stop_play = True
-    current_tool = None  # force re-equip on next run
-    # Release any modifier keys that may be stuck mid shift-click loop
-    _release_stuck_keys()
-    try:
-        root.after(0, lambda: output_text.insert(tk.END, "F7 pressed — stopping playback.\n"))
-    except Exception:
-        pass
-
+    # Only set the flag: releasing Ctrl/Shift here, under a running click, could turn it into a
+    # plain connecting click. The worker releases its own keys when the guard stops it.
+    global current_tool
+    stop_event.set()
+    current_tool = None
+    _log("F7 pressed, stopping.\n")
 keyboard.on_press_key("f7", _on_f7)
 
 # ---------------- Start periodic refresh and mainloop ----------------

@@ -12,7 +12,7 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Piosenki: D:\PROGRAMY\Minecraft Note Block Studio\Songs (plik ".nbs" bez nazwy: glob go nie widzi).
 - git nie jest w PATH: C:\Users\Mati\AppData\Local\GitHubDesktop\app-3.6.10\resources\app\git\cmd\git.exe
 - Python: pynbs jest w 3.13 (py -3.13); w 3.14 po `py -3.14 -m pip install pynbs keyboard`.
-  Testy: `py -3.13 -m unittest test_timing test_macro` (test_macro podstawia mysz i klawiaturę).
+  Testy: `py -3.13 -m unittest discover` (test_macro podstawia mysz i klawiaturę).
 
 ## Fakty o grze
 - Kamera płasko nad siatką delayów; cała siatka i nuty widoczne bez ruszania kamery.
