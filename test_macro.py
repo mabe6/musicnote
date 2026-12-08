@@ -167,5 +167,40 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(ran, [])
 
 
+    def read_log(self, run):
+        path = os.path.join(tempfile.mkdtemp(), "musicnote.log")
+        musicnote.LOG_PATH = path
+        try:
+            run()
+        finally:
+            musicnote.set_file_logging(False)
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_log_has_one_line_per_batch_and_per_delay_group(self):
+        self.settings["log"] = True
+
+        def run():
+            musicnote.play_song_thread(self.settings)
+            musicnote.apply_delay_tool(self.settings)
+        text = self.read_log(run)
+        self.assertIn("batch 1/2 note=F#0 capture=1 delays=3 connections_before=0 song=0.50-2.00s", text)
+        self.assertIn("batch 2/2 note=C#7 capture=1 delays=1 connections_before=3", text)
+        self.assertIn("group 1/2 value=0.50 delays=2", text)
+
+    def test_no_log_file_unless_enabled(self):
+        self.assertIsNone(self.read_log(lambda: musicnote.play_song_thread(self.settings)))
+
+    def test_find_heard_time_prints_the_batches(self):
+        musicnote.heard_var.set("0.5")
+        musicnote.find_heard_time()
+        text = musicnote.output_text.get("1.0", "end")
+        self.assertIn("cell 0 (tick 0)", text)
+        self.assertIn("batch 1: F#0", text)
+        self.assertIn("batch 2: C#7", text)
+
+
 if __name__ == "__main__":
     unittest.main()

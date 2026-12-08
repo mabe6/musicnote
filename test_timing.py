@@ -77,6 +77,18 @@ class CellAtTimeTest(unittest.TestCase):
         self.assertEqual(timing.cell_at_time(chain, 85.0), 2)
 
 
+class FindHeardTest(unittest.TestCase):
+    def test_names_the_cell_and_every_batch_that_connects_it(self):
+        notes = {0: [33, 40], 1: [33]}
+        chain = timing.plan_chain(notes, 2.0, {})  # cells play at 0.5 s and 1.0 s
+        cell, hits = timing.find_heard(chain, timing.plan_batches(chain, notes), 0.55)
+        self.assertEqual(cell, 0)
+        self.assertEqual([(n, b.note) for n, b in hits], [(1, "F#0"), (2, "C#7")])
+
+    def test_cell_times_are_cumulative_seconds(self):
+        self.assertEqual(timing.cell_times([timing.Cell(50, 0), timing.Cell(100, 1)]), [0.5, 1.5])
+
+
 class GridPointsTest(unittest.TestCase):
     def test_rectangle_cells_are_centred_half_a_cell_inside_the_outer_corners(self):
         quad = [(0, 0), (100, 0), (100, 50), (0, 50)]

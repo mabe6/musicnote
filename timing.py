@@ -90,12 +90,18 @@ def tool6_groups(chain):
     return list(groups.items())
 
 
-def cell_at_time(chain, seconds):
-    """Komórka grająca najbliżej podanego czasu w grze (np. usłyszany błąd w 85 s)."""
+def cell_times(chain):
+    """Sekunda od startu w grze, w której gra każda komórka."""
     times, total = [], 0
     for cell in chain:
         total += cell.value_cs
         times.append(total / 100)
+    return times
+
+
+def cell_at_time(chain, seconds):
+    """Komórka grająca najbliżej podanego czasu w grze (np. usłyszany błąd w 85 s)."""
+    times = cell_times(chain)
     i = bisect.bisect_left(times, seconds)
     if i == len(times):
         return i - 1
@@ -103,6 +109,11 @@ def cell_at_time(chain, seconds):
         return i - 1
     return i
 
+
+def find_heard(chain, batches, seconds):
+    """(komórka, [(numer partii od 1, partia)]) dla błędu usłyszanego w danej sekundzie."""
+    cell = cell_at_time(chain, seconds)
+    return cell, [(n, b) for n, b in enumerate(batches, 1) if cell in b.cells]
 
 def _homography(quad):
     """Mapa z kwadratu jednostkowego na 4 rogi ekranu (jak geometry._homography w malarzu)."""

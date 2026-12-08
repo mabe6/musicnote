@@ -2,7 +2,10 @@
 i ustawia czasy delayów (narzędzie 6). Logika czasów i siatki jest w timing.py.
 """
 import pynbs
+import logging
 import os
+import sys
+from logging.handlers import RotatingFileHandler
 import tkinter as tk
 from tkinter import filedialog, scrolledtext
 import ctypes
@@ -90,6 +93,29 @@ tick_positions = None
 overlay_dirty = True
 # Keep last-drawn params to avoid redrawing unchanged overlay
 _last_drawn_params = None
+
+# ---------------- Optional log file ----------------
+APP_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+LOG_PATH = os.path.join(APP_DIR, "musicnote.log")
+log = logging.getLogger("musicnote")
+log.setLevel(logging.INFO)
+log.propagate = False
+_log_handler = None
+song_name = ""
+
+def set_file_logging(enabled):
+    """Turn the rotating log file on or off (as in the painter's logging_config)."""
+    global _log_handler
+    if _log_handler is not None:
+        log.removeHandler(_log_handler)
+        _log_handler.close()
+        _log_handler = None
+    if enabled:
+        _log_handler = RotatingFileHandler(LOG_PATH, maxBytes=5 * 1024 * 1024, backupCount=2,
+                                           encoding="utf-8")
+        _log_handler.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d | %(message)s",
+                                                    datefmt="%Y-%m-%d %H:%M:%S"))
+        log.addHandler(_log_handler)
 
 # ---------------- Helpers ----------------
 def _release_stuck_keys():
@@ -294,7 +320,7 @@ def update_mapping():
 
 # ---------------- NBS loader ----------------
 def load_nbs():
-    global chain
+    global chain, song_name
 
     if _warn_if_run_active("load a new song"):
         return
@@ -326,6 +352,7 @@ def load_nbs():
     notes_by_tick.clear()
     notes_by_tick.update(keys_by_tick)
     chain = new_chain
+    song_name = os.path.basename(file_path)
 
     fillers = sum(c.tick is None for c in chain)
     output_text.delete(1.0, tk.END)
@@ -799,14 +826,17 @@ def apply_delay_tool(settings):
         _log("Delay Timer UI position not captured; delay tool step skipped.\n")
         return
 
+    set_file_logging(settings["log"])
     current_tool = None
     equip_tool(6)
     guard.wait(settings["tool6_open_s"])
 
     groups = timing.tool6_groups(chain)
     _log(f"Delay tool: {len(groups)} delay group(s) to apply.\n")
+    log.info("set delays: song=%s delays=%d groups=%d settings=%s", song_name, len(chain), len(groups), settings)
 
-    for value_cs, cells in groups:
+    for n, (value_cs, cells) in enumerate(groups, 1):
+        started = time.perf_counter()
         # Press 6 twice to deselect the previous group and re-arm the tool
         _press('6')
         _press('6')
@@ -835,6 +865,8 @@ def apply_delay_tool(settings):
         _press('6')
 
         _log(f"Delay tool: applied {value_str} to {len(cells)} delays.\n")
+        log.info("group %d/%d value=%s delays=%d first_cell=%d total=%.2fs",
+                 n, len(groups), value_str, len(cells), cells[0], time.perf_counter() - started)
 
 
 # ---------------- Play logic ----------------
@@ -847,9 +879,13 @@ def play_song_thread(settings):
 
     current_tool = None  # force real re-equip at start of every new build, ignore stale cache
     batches = timing.plan_batches(chain, notes_by_tick)
+    times = timing.cell_times(chain)
+    set_file_logging(settings["log"])
+    log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     equip_tool(4)
 
     for n, batch in enumerate(batches, 1):
+        started = time.perf_counter()
         _log(f"[{n}/{len(batches)}] {batch.note} #{batch.slot + 1}: {len(batch.cells)} delay(s), "
              f"{batch.connections_before} connection(s) already in the build\n")
         try:
@@ -861,9 +897,14 @@ def play_song_thread(settings):
             _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
                  "in game before clicking any delay with tool 4.\n")
             raise
-        guard.wait(timing.wait_after_note(
+        selected = time.perf_counter() - started
+        wait_s = timing.wait_after_note(
             settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
-            len(batch.cells), batch.connections_before))
+            len(batch.cells), batch.connections_before)
+        log.info("batch %d/%d note=%s capture=%d delays=%d connections_before=%d song=%.2f-%.2fs "
+                 "select=%.2fs wait=%.2fs", n, len(batches), batch.note, batch.slot + 1, len(batch.cells),
+                 batch.connections_before, times[batch.cells[0]], times[batch.cells[-1]], selected, wait_s)
+        guard.wait(wait_s)
 
     _log("Build done. Use 'Set Delays' to apply timing.\n")
 
@@ -887,8 +928,10 @@ def _run_job(label, job):
         guard = make_guard(hwnd)
         job()
     except Interrupted as e:
+        log.info("STOPPED: %s", e)
         _log(f"STOPPED: {e}.\n")
     except Exception as e:
+        log.exception("run stopped by an error")
         _log(f"Error, run stopped: {e!r}\n")
 
 def _grid_preflight_warnings():
@@ -925,7 +968,27 @@ def _start_settings():
         raise ValueError("FPS must be above 0 and every wait 0 or more")
     frame_s = 1 / s["fps"]
     nudge_px = max(1.0, s["nudge_px"])
+    s["log"] = bool(log_enabled_var.get())
     return s
+
+
+def find_heard_time():
+    """Show which delay plays at the typed second and which batches connect its notes."""
+    try:
+        seconds = float(heard_var.get().replace(",", "."))
+    except ValueError:
+        seconds = None
+    if seconds is None or not chain:
+        output_text.insert(tk.END, "Load a song and type a time in seconds (e.g. 85).\n")
+    else:
+        cell, hits = timing.find_heard(chain, timing.plan_batches(chain, notes_by_tick), seconds)
+        tick = chain[cell].tick
+        output_text.insert(tk.END, f"At {seconds:g} s: cell {cell} (tick {'-' if tick is None else tick}), "
+                                   f"plays at {timing.cell_times(chain)[cell]:.2f} s\n")
+        for n, batch in hits:
+            output_text.insert(tk.END, f"  batch {n}: {batch.note} #{batch.slot + 1} "
+                                       f"({len(batch.cells)} delays, {batch.connections_before} connections before)\n")
+    output_text.see(tk.END)
 
 
 def play_song():
@@ -1122,6 +1185,16 @@ _spin(ctrl2, "+ ms/100 connections", wait_per_100_conn_var, 1000, 1, padx=(4, 0)
 # Options row (always on top checkbox is added below)
 options_frame = tk.Frame(root)
 options_frame.pack(fill="x", padx=6, pady=(6,4))
+
+# Log file + "which batch made the mistake I heard"
+log_enabled_var = tk.BooleanVar(value=False)
+heard_var = tk.StringVar()
+tk.Checkbutton(options_frame, text="Write log file", variable=log_enabled_var).pack(side="left", padx=(4, 8))
+tk.Label(options_frame, text="Mistake heard at (s)").pack(side="left")
+heard_entry = tk.Entry(options_frame, textvariable=heard_var, width=7)
+heard_entry.pack(side="left", padx=4)
+heard_entry.bind("<Return>", lambda e: find_heard_time())
+tk.Button(options_frame, text="Find", command=find_heard_time).pack(side="left")
 
 # Delay tool controls: capture the Delay Timer UI position + Tool 6 waits
 delay_tool_frame = tk.Frame(root)
