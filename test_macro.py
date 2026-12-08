@@ -17,7 +17,6 @@ fake_keyboard = types.SimpleNamespace(
     press_and_release=lambda key: events.append(("key", key)),
     on_press_key=lambda key, handler: hooks["press"].add(key),
     on_release_key=lambda key, handler: hooks["release"].add(key),
-    is_pressed=lambda key: False,
     unhook_all=lambda: None,
 )
 sys.modules["keyboard"] = fake_keyboard  # przed importem, żeby nie rejestrować globalnych klawiszy
@@ -106,25 +105,22 @@ class MacroTest(unittest.TestCase):
         musicnote.clear_points()
         musicnote.target = None
         musicnote.target_slots = []
-        musicnote.history.clear()
         musicnote.status_overlay = FakeOverlay()
         musicnote.points_overlay = FakeOverlay()
         musicnote.overlay_shown = False
         musicnote.status_text = ""
         musicnote.is_running = False
         musicnote.dirty_ack = None
-        musicnote.cancel_countdown()
-        musicnote.COUNTDOWN_S = 0
         musicnote.open_tool_var.set(False)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
         musicnote.rows_var.set("")
-        musicnote.job_var.set("build")
         musicnote.stop_event.clear()
         musicnote.pause_event.clear()
         musicnote.filedialog = types.SimpleNamespace(askopenfilename=lambda **k: self.path)
         musicnote.load_nbs()
+        musicnote.job_var.set("build")  # as after clicking Make Song
         musicnote.delay_grid.update(top_left=(100, 100), bottom_right=(400, 200))
         musicnote.update_mapping()
         musicnote.note_positions["F#0"] = [(10, 500)]
@@ -254,32 +250,77 @@ class MacroTest(unittest.TestCase):
         keys = [e for e in self.inputs() if e == ("key", "6")]
         self.assertEqual(len(keys), 1 + 2 * 4 + 1)
 
-    # ---- buttons ----
-    def press_button(self, button):
-        real = musicnote.threading.Thread
-        musicnote.threading.Thread = Now
-        try:
-            button.invoke()
-            musicnote.root.update()
-        finally:
-            musicnote.threading.Thread = real
+    # ---- buttons: select, then F6 ----
+    def answer(self, value):
+        self.questions = []
 
-    def test_make_song_and_set_delays_buttons(self):
-        self.press_button(musicnote.make_song_btn)
-        self.assertIn("Build done", self.output())
-        events.clear()
-        musicnote.job_var.set("build")
-        self.press_button(musicnote.set_delays_btn)
+        def ask(title, message, **options):
+            self.questions.append(message)
+            return value
+        musicnote.messagebox = types.SimpleNamespace(askyesno=ask, askyesnocancel=ask)
+
+    def test_button_selects_the_job_and_waits_for_f6(self):
+        musicnote.job_var.set("")
+        musicnote.make_song_btn.invoke()
+        musicnote.root.update()
+        self.assertEqual(events, [])
+        self.assertEqual(str(musicnote.make_song_btn.cget("relief")), "sunken")
+        self.assertIn("Press F6 when ready", musicnote.status_text)
+        musicnote.set_delays_btn.invoke()
+        self.assertEqual(str(musicnote.make_song_btn.cget("relief")), "raised")
+        self.assertEqual(str(musicnote.set_delays_btn.cget("relief")), "sunken")
+        self.press_f6()
         self.assertIn("applied 1.00 to 1 delays", self.output())
 
-    def test_button_waits_for_the_countdown_and_f7_cancels_it(self):
-        musicnote.COUNTDOWN_S = 5
-        self.press_button(musicnote.make_song_btn)
+    def test_f6_without_a_selected_job_does_nothing(self):
+        musicnote.job_var.set("")
+        self.press_f6()
         self.assertEqual(events, [])
+        self.assertIn("Make Song or Set Delays", musicnote.status_text)
+
+    def test_f7_while_idle_unselects_the_job(self):
+        musicnote.make_song_btn.invoke()
         musicnote._on_f7()
         musicnote.root.update()
-        self.assertIsNone(musicnote.countdown_id)
-        self.assertEqual(events, [])
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertEqual(str(musicnote.make_song_btn.cget("relief")), "raised")
+
+    def test_button_says_what_is_missing_instead_of_selecting(self):
+        musicnote.job_var.set("")
+        musicnote.note_positions["C#7"] = []
+        musicnote.make_song_btn.invoke()
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("C#7", musicnote.status_text)
+
+    def test_half_built_song_asks_continue_or_from_the_start(self):
+        self.stop_after_clicks(1, lambda: musicnote.toggle_run(self.window))
+        self.press_f6()
+        musicnote._send_input_mouse = self.mouse
+        for reply, selected, batch in ((None, "", 2), (True, "build", 2), (False, "build", 1)):
+            musicnote.job_var.set("")
+            self.answer(reply)
+            musicnote.make_song_btn.invoke()
+            musicnote.root.update()
+            self.assertIn("1/2", self.questions[0])
+            self.assertEqual((musicnote.job_var.get(), musicnote.next_batch_var.get()), (selected, batch), reply)
+
+    def test_built_song_is_built_again_only_after_a_yes(self):
+        self.press_f6()
+        self.answer(False)
+        musicnote.job_var.set("")
+        musicnote.make_song_btn.invoke()
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.answer(True)
+        musicnote.make_song_btn.invoke()
+        musicnote.root.update()
+        self.assertEqual((musicnote.job_var.get(), musicnote.next_batch_var.get()), ("build", 1))
+        self.assertIn("clean grid", self.questions[0])
+
+    def test_after_the_delays_nothing_stays_selected(self):
+        musicnote.job_var.set("delays")
+        self.press_f6()
+        self.assertEqual(musicnote.job_var.get(), "")
+
     # ---- stopping ----
     def test_f7_during_selection_stops_without_another_click_and_releases_ctrl(self):
         self.stop_after_clicks(2, musicnote._on_f7)
@@ -318,7 +359,7 @@ class MacroTest(unittest.TestCase):
 
     # ---- F5-F8 ----
     def test_hotkeys_are_registered_like_the_painter(self):
-        self.assertEqual(hooks["release"], {"f4", "f5", "f6", "f8"})  # no auto-repeat while held
+        self.assertEqual(hooks["release"], {"f5", "f6", "f8"})  # no auto-repeat while held
         self.assertEqual(hooks["press"], {"f7"})                # stop reacts at once
 
     def test_f6_outside_roblox_does_nothing(self):
@@ -448,40 +489,17 @@ class MacroTest(unittest.TestCase):
         self.assertIsNone(musicnote.target)
         self.assertEqual(musicnote.note_positions["F#0"], [(10, 500)])
 
-    def test_right_click_sets_one_capture_of_a_note_again(self):
-        musicnote.required_counts["F#0"] = 2
-        musicnote.note_positions["F#0"] = [(1, 1), (2, 2)]
-        entries = dict(musicnote.menu_items(("note", "F#0")))
-        self.assertEqual(list(entries), ["Set #1 again  (1, 1)", "Set #2 again  (2, 2)", "Clear F#0"])
-        entries["Set #2 again  (2, 2)"]()
-        musicnote.capture_point((5, 5), ROBLOX)
-        self.assertEqual(musicnote.note_positions["F#0"], [(1, 1), (5, 5)])
-        self.assertIsNone(musicnote.target)
-
-    def test_clearing_one_point_leaves_the_others(self):
-        dict(musicnote.menu_items(("note", "F#0")))["Clear F#0"]()
-        dict(musicnote.menu_items(("ui", None)))["Clear"]()
+    def test_the_x_next_to_a_note_resets_only_that_note(self):
+        musicnote.refresh_labels()
+        self.assertEqual(str(musicnote.clear_buttons["F#0"].cget("state")), "normal")
+        self.assertEqual(str(musicnote.clear_buttons["G1"].cget("state")), "disabled")
+        musicnote.clear_buttons["F#0"].invoke()
         self.assertEqual(musicnote.note_positions["F#0"], [])
-        self.assertIsNone(musicnote.delay_tool_pos)
         self.assertEqual(musicnote.note_positions["C#7"], [(20, 500)])
-        self.assertEqual(musicnote.delay_grid["top_left"], (100, 100))
-
-    def test_undo_takes_back_a_capture_a_clear_and_a_reset(self):
-        musicnote.set_target(("corner", "top_left"))
-        musicnote.capture_point((1, 2), ROBLOX)
-        musicnote.undo()
-        self.assertEqual(musicnote.delay_grid["top_left"], (100, 100))
-        musicnote.clear_point(("note", "C#7"))
-        musicnote.undo()
-        self.assertEqual(musicnote.note_positions["C#7"], [(20, 500)])
-        musicnote.messagebox = types.SimpleNamespace(askyesno=lambda *a, **k: True)
-        musicnote.reset_points()
-        self.assertIsNone(musicnote.delay_tool_pos)
-        musicnote.undo()
         self.assertEqual(musicnote.delay_tool_pos, (900, 900))
         state, _ = checkpoint.load_state(musicnote.STATE_PATH)
-        self.assertEqual(state["delay_ui"], [900, 900])
-        self.assertIn("f4", hooks["release"])
+        self.assertNotIn("F#0", state["notes"])
+        self.assertEqual(str(musicnote.clear_buttons["F#0"].cget("state")), "disabled")
 
     # ---- what the player sees ----
     def test_f8_shows_cells_and_named_note_points(self):
@@ -515,7 +533,7 @@ class MacroTest(unittest.TestCase):
         x, y, w, h = musicnote.status_overlay.place
         self.assertFalse(x <= width - 50 <= x + w and y <= 40 <= y + h, (x, y))
 
-    def test_progress_is_readable_and_start_over_resets_it(self):
+    def test_progress_is_readable(self):
         self.assertIn("2 batches", musicnote.build_progress_var.get())
         self.stop_after_clicks(1, lambda: musicnote.toggle_run(self.window))
         self.press_f6()
@@ -524,12 +542,6 @@ class MacroTest(unittest.TestCase):
         self.press_f6()
         self.assertIn("done", musicnote.build_progress_var.get())
         self.assertNotIn("1/2", musicnote.build_progress_var.get())
-        musicnote.messagebox = types.SimpleNamespace(askyesno=lambda *a, **k: True)
-        musicnote.start_over("build")
-        self.assertIn("2 batches", musicnote.build_progress_var.get())
-        self.assertEqual(musicnote.job_var.get(), "build")
-        state, _ = checkpoint.load_state(musicnote.STATE_PATH)
-        self.assertNotIn("build", state["progress"])
 
     def test_loading_a_song_gives_a_short_summary_with_the_table_on_demand(self):
         musicnote.load_nbs()

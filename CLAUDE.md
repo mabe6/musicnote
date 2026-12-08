@@ -73,10 +73,10 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 Pliki: musicnote.py (GUI i wejście), timing.py, guards.py, checkpoint.py, overlay.py (okna nad grą bez fokusu i klików) + test_*.py.
 Test w grze (2026-12-08): łączenie delayów z nutami bez błędów, Alt+Tab zatrzymuje poprawnie.
 Set Delays i nowy ruch myszy / krótsze czekanie (0,1 s) jeszcze NIE sprawdzone w grze.
-Przyciski Make Song / Set Delays (5 s na przełączenie) z postępem i "Start over";
-F4 cofa, F5 łapie punkt, F6 start / pauza, F7 stop, F8 kropki i nazwane punkty; status nad grą.
-Użytkownik: poprawianie musi być punktowe (prawy klik na punkcie), reset wszystkiego to anty-QoL.
-Dźwięku po zakończeniu nie chce.
+Make Song / Set Delays tylko WYBIERAJĄ zadanie (przycisk wciśnięty, "press F6 when ready"); F6 start / pauza,
+F7 stop albo anuluj wybór, F5 łapie punkt, F8 kropki i nazwane punkty; status nad grą.
+Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Niepotrzebne przyciski
+(Undo, Start over), odliczanie, ukryte menu i dźwięk po zakończeniu: nie chce.
 "Open tool" domyślnie wyłączone: narzędzie trzyma już użytkownik, makro nie klika 4 / 6 na starcie.
 Stan i log: %APPDATA%\BABFT Music Macro, ustawienia zapisywane od razu po zmianie
 (zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).
