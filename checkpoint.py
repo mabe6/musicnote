@@ -13,6 +13,7 @@ def default_state():
         "corners": {name: None for name in CORNERS},
         "notes": {},           # note name -> [[x, y], ...]
         "delay_ui": None,
+        "unbind_ui": None,     # tool 4's "Unbind All" button
         # Roblox client area [left, top, right, bottom] when the points were captured:
         # a moved window shifts them, a resized one needs them captured again.
         "window_bounds": None,
@@ -65,6 +66,7 @@ def _validate(raw):
         and all(isinstance(points, list) and all(_ints(point, 2) for point in points)
                 for points in notes.values()),
         "delay_ui": state["delay_ui"] is None or _ints(state["delay_ui"], 2),
+        "unbind_ui": state["unbind_ui"] is None or _ints(state["unbind_ui"], 2),
         "window_bounds": state["window_bounds"] is None or _ints(state["window_bounds"], 4),
         "cols": state["cols"] is None or (type(state["cols"]) is int and state["cols"] > 0),
         "rows": state["rows"] is None or (type(state["rows"]) is int and state["rows"] > 0),

@@ -14,12 +14,14 @@ class CheckpointTest(unittest.TestCase):
         state = checkpoint.default_state()
         state["corners"]["top_left"] = (10, 20)
         state["notes"]["F#0"] = [(1, 2), (3, 4)]
+        state["unbind_ui"] = (5, 6)
         state["progress"]["build"] = {"id": "a", "done": 3, "dirty": True}
         checkpoint.save_state(self.path, state)
         loaded, problem = checkpoint.load_state(self.path)
         self.assertIsNone(problem)
         self.assertEqual(loaded["corners"]["top_left"], [10, 20])
         self.assertEqual(loaded["notes"]["F#0"], [[1, 2], [3, 4]])
+        self.assertEqual(loaded["unbind_ui"], [5, 6])
         self.assertEqual(loaded["progress"]["build"], {"id": "a", "done": 3, "dirty": True})
         self.assertEqual(os.listdir(self.folder), ["state.json"])
 

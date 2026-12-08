@@ -126,6 +126,7 @@ class MacroTest(unittest.TestCase):
         musicnote.note_positions["F#0"] = [(10, 500)]
         musicnote.note_positions["C#7"] = [(20, 500)]
         musicnote.delay_tool_pos = (900, 900)
+        musicnote.unbind_pos = (950, 950)
 
         self.cursor = None
         self.pressed_at = None
@@ -549,9 +550,10 @@ class MacroTest(unittest.TestCase):
         self.assertIn("Delay blocks needed: 3", text)
         self.assertIn("F#0, C#7", text)
         self.assertIn("build ~", text)
-        self.assertNotIn("Cell |", text)
+        self.assertNotIn("Delay |", text)
         musicnote.show_table()
-        self.assertIn("Cell | Tick", self.output())
+        self.assertIn("Delay | Tick", self.output())
+        self.assertIn("\n    1 |", self.output())
 
     # ---- log ----
     def read_log(self, run):
@@ -580,13 +582,84 @@ class MacroTest(unittest.TestCase):
     def test_no_log_file_unless_enabled(self):
         self.assertIsNone(self.read_log(lambda: musicnote.play_song_thread(self.settings)))
 
-    def test_find_heard_time_prints_the_batches(self):
-        musicnote.heard_var.set("0.5")
-        musicnote.find_heard_time()
-        text = self.output()
-        self.assertIn("cell 0 (tick 0)", text)
-        self.assertIn("batch 1: F#0", text)
-        self.assertIn("batch 2: C#7", text)
+    # ---- Set Delays from a delay number ----
+    def pasted_values(self):
+        pasted = []
+        musicnote._tk_call_sync = lambda func: (func(), pasted.append(musicnote.root.clipboard_get()))
+        return pasted
+
+    def test_set_delays_from_a_delay_number_leaves_earlier_delays_alone(self):
+        pasted = self.pasted_values()
+        musicnote.delays_from_var.set("3")
+        self.assertIn("delays 3-3", musicnote.delays_progress_var.get())
+        musicnote.job_var.set("delays")
+        self.press_f6()
+        self.assertEqual(pasted, ["1.00"])
+        self.assertEqual([p for p in self.clicks() if p != (900, 900)], [CELLS[2]])
+
+    def test_paused_set_delays_continues_and_counts_delays(self):
+        pasted = self.pasted_values()
+        musicnote.job_var.set("delays")
+        self.assertIn("3 delays", musicnote.delays_progress_var.get())
+        self.stop_after_clicks(1, lambda: musicnote.toggle_run(self.window))
+        self.press_f6()
+        self.assertEqual(pasted, ["0.50"])
+        self.assertIn("2/3 delays set", musicnote.delays_progress_var.get())
+        musicnote._send_input_mouse = self.mouse
+        self.press_f6()
+        self.assertEqual(pasted, ["0.50", "1.00"])
+        self.assertIn("done", musicnote.delays_progress_var.get())
+
+    def test_delay_number_outside_the_chain_is_refused(self):
+        musicnote.job_var.set("delays")
+        musicnote.delays_from_var.set("4")
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("1 to 3", musicnote.status_text)
+
+    # ---- Fix one delay ----
+    def fix(self, number):
+        musicnote.job_var.set("build")
+        self.press_f6()
+        events.clear()
+        self.output()
+        musicnote.output_text.delete("1.0", "end")
+        musicnote.fix_delay_var.set(str(number))
+        musicnote.fix_btn.invoke()
+        self.assertEqual(events, [])  # only selected: F6 starts it
+        self.press_f6()
+
+    def test_fix_unbinds_the_delay_and_connects_chain_and_notes_again(self):
+        self.fix(2)
+        c0, c1, c2 = CELLS
+        self.assertEqual(self.clicks(), [c1, (950, 950), c0, c1, c1, c2, c1, (10, 500)])
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("F#0", self.output())
+
+    def test_fix_of_the_first_delay_reminds_about_the_start_button(self):
+        self.fix(1)
+        c0, c1, _ = CELLS
+        self.assertEqual(self.clicks(), [c0, (950, 950), c0, c1, c0, (10, 500), c0, (20, 500)])
+        self.assertIn("start button", self.output())
+
+    def test_fix_needs_a_finished_build_and_the_unbind_point(self):
+        musicnote.fix_delay_var.set("2")
+        musicnote.fix_btn.invoke()
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("finished build", musicnote.status_text)
+        musicnote.next_batch_var.set(3)
+        musicnote.unbind_pos = None
+        musicnote.fix_btn.invoke()
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("Unbind All", musicnote.status_text)
+
+    def test_unbind_all_point_is_captured_and_saved(self):
+        musicnote.set_target(("unbind", None))
+        musicnote.capture_point((5, 6), ROBLOX)
+        self.assertEqual(musicnote.unbind_pos, (5, 6))
+        self.assertIsNone(musicnote.target)
+        state, _ = checkpoint.load_state(musicnote.STATE_PATH)
+        self.assertEqual(state["unbind_ui"], [5, 6])
 
 
 if __name__ == "__main__":

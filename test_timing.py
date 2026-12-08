@@ -68,23 +68,12 @@ class Tool6GroupsTest(unittest.TestCase):
         chain = [timing.Cell(7, 0), timing.Cell(6, 1), timing.Cell(7, 2), timing.Cell(6, None)]
         self.assertEqual(timing.tool6_groups(chain), [(7, [0, 2]), (6, [1, 3])])
 
-
-class CellAtTimeTest(unittest.TestCase):
-    def test_finds_nearest_cell_by_time_heard_in_game(self):
-        chain = [timing.Cell(10, 0), timing.Cell(10, 1), timing.Cell(10, 2)]  # plays at 0.1, 0.2, 0.3 s
-        self.assertEqual(timing.cell_at_time(chain, 0.21), 1)
-        self.assertEqual(timing.cell_at_time(chain, 0.27), 2)
-        self.assertEqual(timing.cell_at_time(chain, 85.0), 2)
+    def test_from_a_delay_number_only_the_rest_of_the_chain_is_set(self):
+        chain = [timing.Cell(7, 0), timing.Cell(6, 1), timing.Cell(7, 2), timing.Cell(6, None)]
+        self.assertEqual(timing.tool6_groups(chain, 2), [(7, [2]), (6, [3])])
 
 
-class FindHeardTest(unittest.TestCase):
-    def test_names_the_cell_and_every_batch_that_connects_it(self):
-        notes = {0: [33, 40], 1: [33]}
-        chain = timing.plan_chain(notes, 2.0, {})  # cells play at 0.5 s and 1.0 s
-        cell, hits = timing.find_heard(chain, timing.plan_batches(chain, notes), 0.55)
-        self.assertEqual(cell, 0)
-        self.assertEqual([(n, b.note) for n, b in hits], [(1, "F#0"), (2, "C#7")])
-
+class CellTimesTest(unittest.TestCase):
     def test_cell_times_are_cumulative_seconds(self):
         self.assertEqual(timing.cell_times([timing.Cell(50, 0), timing.Cell(100, 1)]), [0.5, 1.5])
 

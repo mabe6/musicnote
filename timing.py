@@ -2,7 +2,6 @@
 
 Czasy delayów trzymamy w setnych sekundy (int), bo gra ma krok 0,01 s i tak unikamy błędów floatów.
 """
-import bisect
 import math
 from collections import namedtuple
 
@@ -82,10 +81,10 @@ def plan_batches(chain, notes_by_tick):
     return batches
 
 
-def tool6_groups(chain):
-    """[(wartość_cs, [komórki])], grupy w kolejności pierwszej komórki (czyli od lewego górnego rogu)."""
+def tool6_groups(chain, first_cell=0):
+    """[(wartość_cs, [komórki])] od komórki first_cell, grupy w kolejności pierwszej komórki."""
     groups = {}
-    for i, cell in enumerate(chain):
+    for i, cell in enumerate(chain[first_cell:], first_cell):
         groups.setdefault(cell.value_cs, []).append(i)
     return list(groups.items())
 
@@ -98,22 +97,6 @@ def cell_times(chain):
         times.append(total / 100)
     return times
 
-
-def cell_at_time(chain, seconds):
-    """Komórka grająca najbliżej podanego czasu w grze (np. usłyszany błąd w 85 s)."""
-    times = cell_times(chain)
-    i = bisect.bisect_left(times, seconds)
-    if i == len(times):
-        return i - 1
-    if i > 0 and seconds - times[i - 1] <= times[i] - seconds:
-        return i - 1
-    return i
-
-
-def find_heard(chain, batches, seconds):
-    """(komórka, [(numer partii od 1, partia)]) dla błędu usłyszanego w danej sekundzie."""
-    cell = cell_at_time(chain, seconds)
-    return cell, [(n, b) for n, b in enumerate(batches, 1) if cell in b.cells]
 
 def absolute_coordinate(pixel, origin, size):
     """Wartość SendInput (0..65535), którą Windows zamienia z powrotem na dokładnie ten piksel."""

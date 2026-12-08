@@ -30,7 +30,9 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
   połączeniach: spadki 10–40 FPS, akceptowalne.
 - Lag: klient zwalnia wraz z liczbą połączeń w budowie, serwer przy łączeniu wielu naraz.
 - Linie połączeń są niewidoczne/za gęste; brak weryfikacji obrazu i nie zakładaj jej.
-- Unbind w GUI narzędzia 4: nie używać bez potwierdzenia użytkownika.
+- Narzędzie 4 ma "Unbind" (odznacza) i "Unbind All": usuwa wszystko z zaznaczonego delaya (nuty i oba
+  połączenia łańcucha; potwierdzone przez użytkownika). Używa go tylko Fix; gdzie indziej nie dodawać bez pytania.
+  NIEsprawdzone: czy Unbind All od razu odznacza delay (Fix to zakłada).
 - Narzędzie 6: wartości 0,05–10 s, krok 0,01; poza zakresem gra zaokrągla (niekorzystnie).
   Wiele bloków z przytrzymanym Shiftem; Shift Lock musi być wyłączony
   (Roblox Settings → Shift Lock Switch: Off).
@@ -81,6 +83,10 @@ Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Nie
 Stan i log: %APPDATA%\BABFT Music Macro, ustawienia zapisywane od razu po zmianie
 (zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).
 Przesunięte okno Roblox przesuwa punkty, zmieniony rozmiar blokuje start.
+Delaye numerujemy od 1 do końca (tabela, "Set Delays from delay", Fix); grupy wartości narzędzia 6 są tylko
+wewnętrzne. Wyszukiwanie po sekundzie usunięte. Fix (Advanced): numer delaya + punkt "Unbind All", F6:
+delay → Unbind All, poprzedni → delay, delay → następny, delay → każda jego nuta. Wymaga skończonej budowy.
+Delay 1: przycisk startu trzeba podłączyć ręcznie. Fix jeszcze NIE sprawdzony w grze.
 Zostały: 7 (powtórzenia) i 8 (opcje).
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
