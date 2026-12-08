@@ -255,5 +255,17 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(asked, [("build", 1, 2, False)])
 
 
+    def test_shift_lock_stops_before_the_click(self):
+        original = self.mouse
+
+        def locked(x, y, flags):  # Shift Lock keeps the cursor in the middle of the screen
+            original(x, y, flags)
+            self.cursor = (400, 300)
+        musicnote._send_input_mouse = locked
+        with self.assertRaisesRegex(musicnote.Interrupted, "Shift Lock"):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual([e for e in events if e[0] == "click"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

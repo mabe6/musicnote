@@ -66,6 +66,11 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
   dopiero po testach użytkownika w grze i na jego prośbę.
 - Przy długich testach w grze klikaj co najwyżej co 15 min.
 
+## Stan (2026-12-08)
+Kroki 0-6 zrobione na gałęzi, NIE testowane w grze. Pliki: musicnote.py (GUI i wejście), timing.py,
+guards.py, progress.py + test_*.py. F7 = stop od razu, F8 = pauza po partii. Narzędzie w grze ma nie
+być w ręce przy starcie. Zostały: 7 (powtórzenia, po testach w grze) i 8 (opcje).
+
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
 1. timing.py (bez windll/keyboard): plan partii z NBS, czasy delayów (zaokrąglanie od początku, limity),

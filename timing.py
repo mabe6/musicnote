@@ -115,6 +115,11 @@ def find_heard(chain, batches, seconds):
     cell = cell_at_time(chain, seconds)
     return cell, [(n, b) for n, b in enumerate(batches, 1) if cell in b.cells]
 
+def absolute_coordinate(pixel, origin, size):
+    """Wartość SendInput (0..65535), którą Windows zamienia z powrotem na dokładnie ten piksel."""
+    return max(0, min(65535, ((int(pixel) - origin) * 65536 + size - 1) // size))
+
+
 def _homography(quad):
     """Mapa z kwadratu jednostkowego na 4 rogi ekranu (jak geometry._homography w malarzu)."""
     matrix, values = [], []

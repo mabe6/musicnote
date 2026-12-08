@@ -29,6 +29,7 @@ MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
 
 # ---------------- Music constants ----------------
 NOTE_NAMES = timing.NOTE_NAMES
@@ -223,12 +224,16 @@ def get_screen_size():
     return sx, sy
 
 def to_absolute_coords(x, y):
-    sx, sy = get_screen_size()
-    if sx <= 1 or sy <= 1:
-        return 0, 0
-    ax = int(round(x * 65535.0 / (sx - 1)))
-    ay = int(round(y * 65535.0 / (sy - 1)))
-    return ax, ay
+    metric = ctypes.windll.user32.GetSystemMetrics  # 76..79: the whole virtual desktop
+    return (timing.absolute_coordinate(x, metric(76), max(2, metric(78))),
+            timing.absolute_coordinate(y, metric(77), max(2, metric(79))))
+
+def enable_dpi_awareness():
+    """Work in physical pixels, so the cursor reads back exactly where it was sent. Before Tk."""
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except AttributeError:
+        ctypes.windll.user32.SetProcessDPIAware()
 
 # ---------------- Layout helpers ----------------
 def compute_best_columns(width, height, ticks):
@@ -789,11 +794,18 @@ def move_and_click_abs(x, y):
     """Jump next to the target and onto it (the game needs a non-zero mouse delta to notice it),
     then click. Every step lasts whole frames (1 / FPS) so the game takes it in its input step.
     """
-    for px in (x + nudge_px, x):
+    x, y = int(round(x)), int(round(y))
+    for px in (int(round(x + nudge_px)), x):
         guard.check()
         ax, ay = to_absolute_coords(px, y)
-        _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
+        _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
         guard.wait(WIGGLE_FRAMES * frame_s)  # ends with a check, right before the press
+    # Shift Lock (and anything else that holds the cursor) shows as a cursor off its target.
+    # shortcut: only seen at the next move, not while waiting
+    at = tuple(guard.cursor())
+    if at != (x, y):
+        raise Interrupted(f"the cursor is at {at}, not at {(x, y)}; is Shift Lock on? "
+                          "(Roblox Settings -> Shift Lock Switch: Off)")
     _send_input_mouse(0, 0, MOUSEEVENTF_LEFTDOWN)
     try:
         time.sleep(HOLD_FRAMES * frame_s)
@@ -1115,10 +1127,10 @@ def play_song():
 
     threading.Thread(target=_worker, daemon=True).start()
 # ---------------- GUI construction (compact) ----------------
+enable_dpi_awareness()
 root = tk.Tk()
 root.title("Music macro v2.1")
-# adjusted default window: a bit narrower, a bit taller
-root.geometry("700x570")
+
 
 # Output area (smaller)
 output_text = scrolledtext.ScrolledText(root, width=100, height=12)

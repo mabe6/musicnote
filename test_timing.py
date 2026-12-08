@@ -89,6 +89,16 @@ class FindHeardTest(unittest.TestCase):
         self.assertEqual(timing.cell_times([timing.Cell(50, 0), timing.Cell(100, 1)]), [0.5, 1.5])
 
 
+class AbsoluteCoordinateTest(unittest.TestCase):
+    def test_windows_maps_it_back_to_exactly_the_same_pixel(self):
+        # SendInput turns an absolute value back into a pixel as value * size // 65536
+        for size, origin in ((1920, 0), (2560, 0), (3840, 0), (4480, -1920)):
+            for pixel in range(origin, origin + size):
+                value = timing.absolute_coordinate(pixel, origin, size)
+                self.assertTrue(0 <= value <= 65535)
+                self.assertEqual(origin + value * size // 65536, pixel)
+
+
 class GridPointsTest(unittest.TestCase):
     def test_rectangle_cells_are_centred_half_a_cell_inside_the_outer_corners(self):
         quad = [(0, 0), (100, 0), (100, 50), (0, 50)]
