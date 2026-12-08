@@ -1,68 +1,7 @@
-﻿# nbs_overlay_clicker_fixed.py
-# Optimized + fixes for: heavy-grid lag (e.g. 76x56) and clicking while overlay hidden
-# - Precomputes tick screen coordinates (homography + skew) once when grid/settings change
-# - Caches tick_positions so play loop does O(1) lookups when clicking delay cells
-# - Redraws overlay only when parameters actually change (overlay_dirty flag)
-# - Overlay can be hidden but mapping remains available for playback
-# - Minor micro-optimizations in update loop to avoid repeated expensive work
-#
-# PATCH NOTES (previous revision):
-# - Fixed F6 arbiter: capture_delay_tool_pos() now shares capturing_grid_corner
-#   with capture_grid_corner() so only one F6 request can be pending at a time.
-#   The flag is set SYNCHRONOUSLY in the calling thread before the capture
-#   thread starts, closing a race condition where clicking two corner/delay
-#   buttons back-to-back could start two overlapping F6 waits that both
-#   captured the same press. F6 waits also time out after 20s and reset
-#   themselves automatically (no manual "Cancel" button needed).
-# - Delay tool (Tool 6) timing: named constants (DELAY_TOOL_SELECT_GAP,
-#   DELAY_TOOL_UI_FOCUS_WAIT, DELAY_TOOL_APPLY_GAP), fixed (not UI-adjustable,
-#   since these are rarely tuned).
-# - play_song_thread(): final per-slot wait after connecting a note is a flat
-#   move_to_delay_var ms wait (doesn't scale with per_note_penalty_var).
-# - "Tool 6 UI open delay (s)" control hidden from the UI (kept internally
-#   with its original default).
-# - Restored bottom UI section: Minimize on play, Set Delays button, Play
-#   Song button, Always on top checkbox, and the on_close/WM_DELETE_WINDOW
-#   handler.
-#
-# PATCH NOTES (this revision):
-# - Double-click / re-click race on Make Song and Set Delays: is_building /
-#   is_setting_delays are now set SYNCHRONOUSLY in play_song()/run_set_delays()
-#   before the 5s countdown thread even starts (previously they were only set
-#   once the countdown finished), so a second click during the countdown can
-#   no longer sneak past the guard and start a second overlapping run. Same
-#   race shape as the earlier F6 fix.
-# - Mid-run mutation guard (_warn_if_run_active): loading a new song,
-#   resetting note captures, recapturing a grid corner or the Delay Timer UI,
-#   and changing Cols/Rows/Skew are now all blocked while Make Song or Set
-#   Delays is actively running, since they mutate globals a running
-#   background thread is reading (song data, grid, tick positions).
-# - Overlay geometry drift: recapturing a grid corner while the overlay is
-#   shown now fully recreates the overlay window (repositions + resizes it),
-#   instead of only redrawing dots inside the old window rect.
-# - Cross-thread Tkinter calls: play_song_thread() and apply_delay_tool() now
-#   route ALL output_text.insert() calls through root.after(0, ...) via a
-#   small _log() helper, instead of calling the Tk widget directly from a
-#   background thread. compute_required_counts() also now updates note
-#   button labels via root.after(0, ...), since it's called from
-#   play_song_thread(). Clipboard access in apply_delay_tool() now goes
-#   through a blocking _tk_call_sync() dispatch to the main thread (has to
-#   finish before the paste that immediately follows it).
-# - First delay block off-by-one: apply_delay_tool() now computes the first
-#   delay block's gap the same way the load_nbs() preview table does
-#   (tick + 1, not tick), so the number shown when a song loads matches what
-#   actually gets typed into the in-game delay tool.
-# - Renamed "tempo tool" / "Tempo UI" terminology (which only ever referred
-#   to the in-game Tool 6 / Delay Timer UI, not the song's actual tempo) to
-#   "delay tool" / "Delay Timer UI" throughout, since "tempo" only means
-#   anything in the NBS/BPM sense. Also applied the earlier label renames:
-#   "Dot:" -> "Overlay dot size (px):", "Tempo round:" -> "Delay rounding:",
-#   "Capture Tempo UI" -> "Capture Delay Timer UI".
-# - load_nbs() now catches a bad/corrupt .nbs file instead of throwing an
-#   unhandled exception.
-
+"""Makro NBS do Build A Boat For Treasure: łączy bloki nut z delayami (narzędzie 4)
+i ustawia czasy delayów (narzędzie 6). Logika czasów i siatki jest w timing.py.
+"""
 import pynbs
-import bisect
 import os
 import tkinter as tk
 from tkinter import filedialog, scrolledtext
@@ -71,9 +10,9 @@ from ctypes import wintypes
 import threading
 import keyboard
 import math
-import numpy as np
 import time
-import random
+
+import timing
 # ---------------- Windows constants ----------------
 GWL_EXSTYLE = -20
 WS_EX_LAYERED     = 0x00080000
@@ -87,28 +26,19 @@ MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_ABSOLUTE = 0x8000
 
 # ---------------- Music constants ----------------
-NOTE_NAMES = [
-    "F#0", "G1", "G#2", "A3", "A#4", "B5",
-    "C6", "C#7", "D8", "D#9", "E10", "F11",
-    "F#12", "G13", "G#14", "A15", "A#16", "B17",
-    "C18", "C#19", "D20", "D#21", "E22", "F23", "F#24"
-]
-NOTE_MIN = 33
-NOTE_MAX = 57
+NOTE_NAMES = timing.NOTE_NAMES
 
 # ---------------- Globals ----------------
 # Note positions and required counts
 note_positions = {note: [] for note in NOTE_NAMES}   # captured positions per note name
 required_counts = {note: 0 for note in NOTE_NAMES}
 
-# Delay grid configuration
-delay_grid = {"top_left": None, "bottom_right": None}
+# Delay grid: outer corners of the whole delay grid, captured with F6 (TL, TR, BR, BL order)
+CORNERS = ("top_left", "top_right", "bottom_right", "bottom_left")
+delay_grid = {corner: None for corner in CORNERS}
 
-# Active (non-empty) ticks compression mapping:
-# - active_ticks: list of original tick indices that contain at least one note
-# - active_tick_index: maps original tick -> compressed index in active_ticks
-active_ticks = []
-active_tick_index = {}
+# Delay cells in grid order (timing.Cell: value_cs, tick; tick None = filler for a gap > 10 s)
+chain = []
 
 is_building = False  # True while a Make Song run (countdown + play_song_thread) is active
 is_setting_delays = False  # True while a Set Delays run (countdown + apply_delay_tool) is active
@@ -117,13 +47,14 @@ is_setting_delays = False  # True while a Set Delays run (countdown + apply_dela
 # - delay_tool_pos: screen position of the in-game Delay Timer UI (input/apply)
 delay_tool_pos = None
 
-# Fixed (non-UI) timing constants for the Tool 6 (delay tool) automation.
-# These are rarely tuned, so they're kept as plain constants rather than
-# cluttering the control panel with Spinboxes.
-DELAY_TOOL_SELECT_GAP = 0.06     # between each delay-block click while multi-selecting
-DELAY_TOOL_UI_FOCUS_WAIT = 0.6   # before clicking the Delay Timer UI field
-DELAY_TOOL_APPLY_GAP = 0.08      # after paste+enter, before pressing 6 to save/deselect
-SELECT_CLICK_GAP = 0.015    # gap between clicks while selecting delay ticks / clicking the note (Make Song)
+# Input steps in frames (frame = 1 / "Lowest expected FPS"). The game takes input once per
+# frame; the painter measured that a click held shorter than ~33 ms drops the NEXT click.
+WIGGLE_FRAMES = 1   # after each cursor move, so the game sees the cursor on the target
+HOLD_FRAMES = 1     # mouse button held down
+KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Enter
+# Set from the GUI in the Tk thread right before a run starts (threads never read Tk vars).
+frame_s = 1 / 30
+nudge_px = 2.4
 
 # Active hotbar tool (1-9). Tracked so equip_tool() only presses a key when the tool actually changes.
 current_tool = None
@@ -143,17 +74,13 @@ capturing_grid_corner = False
 overlay_window = None
 overlay_canvas = None
 overlay_transparent_supported = False
-song_ticks = 0
 overlay_shown = False
 columns_override = None
 rows_override = None
-notes_by_tick = {}
-tempo = 0.0
-tempo_changes = {}  # tick -> t/s; built from "Tempo Changer" custom instrument notes
-tempo_change_ticks_sorted = []  # sorted(tempo_changes.keys()), rebuilt on load, for fast range queries
+notes_by_tick = {}  # tick -> list of NBS keys (only 33..57, no Tempo Changer)
 stop_play = False
 last_overlay_mapping = None
-# Precomputed tick absolute positions (len = song_ticks) or None
+# Screen position of every delay cell (len = len(chain)) or None
 tick_positions = None
 # Dirty flag: set True when mapping/visuals need redraw
 overlay_dirty = True
@@ -217,100 +144,20 @@ def equip_tool(n):
     if current_tool == n:
         return
     try:
-        keyboard.press_and_release(str(n))
-        time.sleep(0.05)
+        _press(str(n))
         current_tool = n
     except Exception:
         pass
+
+def _press(key):
+    """Press and release a key, then give the game KEY_FRAMES frames to take it."""
+    keyboard.press_and_release(key)
+    time.sleep(KEY_FRAMES * frame_s)
 
 def get_cursor_pos():
     pt = wintypes.POINT()
     ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
     return pt.x, pt.y
-
-def key_to_note_name(key):
-    if NOTE_MIN <= key <= NOTE_MAX:
-        return NOTE_NAMES[key - NOTE_MIN]
-    return f"Unknown({key})"
-
-def instrument_to_name(inst):
-    return {0:"Piano",1:"Bass Drum",2:"Snare Drum",3:"Click",
-            4:"Guitar",5:"Flute",6:"Bell",7:"Chime",
-            8:"Xylophone",9:"Iron Xylophone",10:"Cow Bell",
-            11:"Didgeridoo",12:"Bit",13:"Banjo",14:"Pling"}.get(inst, f"Unknown({inst})")
-
-def get_tempo_at(tick):
-    """Return effective tempo in t/s at the given tick.
-    Falls back to base header tempo if no Tempo Changer notes exist before this tick.
-    """
-    if not tempo_changes:
-        return tempo
-    current = tempo
-    for t in sorted(tempo_changes):
-        if t <= tick:
-            current = tempo_changes[t]
-        else:
-            break
-    return current if current > 0 else tempo
-
-def _delay_across_range(start_excl, end_incl):
-    """Seconds elapsed across ticks (start_excl+1 .. end_incl) inclusive,
-    correctly splitting the range at any Tempo Changer point that falls
-    inside it. Needed because active_ticks only tracks ticks with real
-    notes -- a tempo-change note sitting on an EMPTY tick in between two
-    real notes still has to change the price of part of that gap, not the
-    whole gap. Uses bisect over tempo_change_ticks_sorted so the cost is
-    proportional to the number of tempo changes actually inside this range,
-    not the number of ticks in it (matters for songs with lots of them).
-    start_excl=-1 means "from the very start of the song".
-    """
-    if end_incl < start_excl + 1:
-        return 0.0
-    cursor = start_excl + 1
-    current_bpm = get_tempo_at(cursor)
-    total = 0.0
-    idx = bisect.bisect_right(tempo_change_ticks_sorted, cursor)
-    while idx < len(tempo_change_ticks_sorted) and tempo_change_ticks_sorted[idx] <= end_incl:
-        cp = tempo_change_ticks_sorted[idx]
-        length = cp - cursor
-        if length > 0:
-            total += (length / current_bpm) if current_bpm > 0 else (length / tempo if tempo > 0 else 0.0)
-        cursor = cp
-        new_bpm = tempo_changes.get(cp, current_bpm)
-        current_bpm = new_bpm if new_bpm > 0 else current_bpm
-        idx += 1
-    length = end_incl - cursor + 1
-    if length > 0:
-        total += (length / current_bpm) if current_bpm > 0 else (length / tempo if tempo > 0 else 0.0)
-    return total
-
-def quantize_delay_to_step(value, step=0.01, minimum=0.05):
-    """Quantize a delay (seconds) to the given step using current round mode.
-
-    - step: game resolution (0.01 seconds)
-    - minimum: smallest allowed value in game (0.05 seconds)
-    Mode is controlled by round_mode_var ("up" or "down").
-    """
-    # Non-positive delays don't need a block
-    if value <= 0:
-        return 0.0
-    try:
-        mode = round_mode_var.get()
-    except Exception:
-        mode = "down"
-    if step <= 0:
-        q_val = value
-    else:
-        ratio = value / step
-        if mode == "up":
-            q = math.ceil(ratio)
-        else:
-            q = math.floor(ratio)
-        q_val = q * step
-    # Enforce minimum if any delay is needed
-    if 0.0 < q_val < minimum:
-        q_val = minimum
-    return max(0.0, q_val)
 
 def make_window_clickthrough(tk_window):
     try:
@@ -355,59 +202,14 @@ def compute_best_columns(width, height, ticks):
             best = cols
     return best
 
-def compute_best_rows(width, height, ticks):
-    if ticks <= 0:
-        return 1
-    max_test = min(ticks, 2000)
-    best = 1
-    best_score = float("inf")
-    for rows in range(1, max_test + 1):
-        cols = math.ceil(ticks / rows)
-        cell_ratio = (width / max(cols,1)) / (height / rows)
-        score = abs(cell_ratio - 1.0)
-        if ticks % rows == 0:
-            score *= 0.5
-        score += 0.00001 * rows
-        if score < best_score:
-            best_score = score
-            best = rows
-    return best
-
-# ---------------- Homography ----------------
-def compute_homography(src_pts, dst_pts):
-    A = []
-    b = []
-    for (x, y), (xp, yp) in zip(src_pts, dst_pts):
-        A.append([x, y, 1, 0, 0, 0, -x * xp, -y * xp])
-        b.append(xp)
-        A.append([0, 0, 0, x, y, 1, -x * yp, -y * yp])
-        b.append(yp)
-    A = np.array(A, dtype=np.float64)
-    b = np.array(b, dtype=np.float64)
-    try:
-        h = np.linalg.solve(A, b)
-    except np.linalg.LinAlgError:
-        return np.eye(3, dtype=np.float64)
-    H = np.array([[h[0], h[1], h[2]],
-                  [h[3], h[4], h[5]],
-                  [h[6], h[7], 1.0]], dtype=np.float64)
-    return H
-
-def apply_homography(H, x, y):
-    vec = np.array([x, y, 1.0], dtype=np.float64)
-    tp = H.dot(vec)
-    if abs(tp[2]) < 1e-9:
-        return float(tp[0]), float(tp[1])
-    return float(tp[0] / tp[2]), float(tp[1] / tp[2])
-
 # ---------------- Required counts ----------------
 def compute_required_counts():
     global required_counts
     req = {note: 0 for note in NOTE_NAMES}
-    for t in range(song_ticks):
+    for keys in notes_by_tick.values():
         counter = {}
-        for n in notes_by_tick.get(t, []):
-            name = key_to_note_name(n.key)
+        for key in keys:
+            name = timing.note_name(key)
             counter[name] = counter.get(name, 0) + 1
         for name, c in counter.items():
             if c > req.get(name, 0):
@@ -432,107 +234,49 @@ def compute_required_counts():
 
 # ---------------- Mapping / caching (NEW) ----------------
 def update_mapping():
-    """Compute and cache the overlay homography, grid metrics and absolute tick positions.
-    Uses *compressed* tick indices: only ticks that actually contain notes (active_ticks)
-    receive delay cells / red dots. This makes the grid smaller and faster.
-    """
-    global last_overlay_mapping, tick_positions, overlay_dirty, active_ticks
+    """Compute the screen position of every delay cell from the 4 grid corners (rows left to right)."""
+    global last_overlay_mapping, tick_positions, overlay_dirty
 
-    tl = delay_grid.get("top_left"); br = delay_grid.get("bottom_right")
-    # If we have no grid or no song or no active ticks, clear mapping
-    if not tl or not br or song_ticks <= 0 or not active_ticks:
-        last_overlay_mapping = None
-        tick_positions = None
-        overlay_dirty = True
+    last_overlay_mapping = None
+    tick_positions = None
+    overlay_dirty = True
+    quad = [delay_grid[c] for c in CORNERS]
+    if None in quad or not chain:
         return
 
-    # Number of delay cells = number of non-empty ticks
-    effective_ticks = len(active_ticks)
-
-    x1, y1 = tl; x2, y2 = br
-    if x2 < x1: x1, x2 = x2, x1
-    if y2 < y1: y1, y2 = y2, y1
-    width = max(1, x2 - x1); height = max(1, y2 - y1)
-
-    # Use compressed tick count for grid shape instead of full song_ticks
-    cols = columns_override if columns_override is not None else compute_best_columns(width, height, effective_ticks)
-    rows = rows_override if rows_override is not None else compute_best_rows(width, height, effective_ticks)
-
-    # Build homography from local overlay coords to screen-space quad
-    tl_local = (0.0, 0.0)
-    tr_local = (float(width), 0.0)
-    br_local = (float(width), float(height))
-    bl_local = (0.0, float(height))
-    src_rect = [tl_local, tr_local, br_local, bl_local]
-    dst_quad = [ (tl[0] - x1, tl[1] - y1), (br[0] - x1, tl[1] - y1), (br[0] - x1, br[1] - y1), (tl[0] - x1, br[1] - y1) ]
-    H = compute_homography(src_rect, dst_quad)
-
-    # get origin screen coordinates (top-left of bounding rect)
-    origin_x = x1; origin_y = y1
-    cell_w = width / max(cols,1)
-    cell_h = height / max(rows,1)
-
-    # Read skew once
+    xs = [p[0] for p in quad]; ys = [p[1] for p in quad]
+    width = max(1, max(xs) - min(xs)); height = max(1, max(ys) - min(ys))
+    count = len(chain)
+    if columns_override:
+        cols = columns_override
+    elif rows_override:
+        cols = math.ceil(count / rows_override)
+    else:
+        cols = compute_best_columns(width, height, count)
+    rows = rows_override or math.ceil(count / cols)
     try:
-        skew_x = float(skew_x_var.get())
-        skew_y = float(skew_y_var.get())
-    except Exception:
-        skew_x = 0.0; skew_y = 0.0
-
-    # One absolute screen position per *active* tick (non-empty)
-    positions = [None] * effective_ticks
-    sx_screen, sy_screen = get_screen_size()
-    center_x = width / 2.0
-    center_y = height / 2.0
-
-    # Place only active (non-empty) ticks into the grid sequentially
-    for i, tick in enumerate(active_ticks):
-        col = i % cols
-        row = i // cols
-        sx = (col + 0.5) * cell_w
-        sy = (row + 0.5) * cell_h
-        x_local, y_local = apply_homography(H, sx, sy)
-
-        # Apply pixel-based skew (same logic as overlay)
-        if center_x != 0:
-            dx = (x_local - center_x) / center_x
-        else:
-            dx = 0.0
-        if center_y != 0:
-            dy = (y_local - center_y) / center_y
-        else:
-            dy = 0.0
-        x_local = x_local + dx * skew_x * center_x
-        y_local = y_local + dy * skew_y * center_y
-
-        abs_x = origin_x + x_local
-        abs_y = origin_y + y_local
-
-        # clamp to primary screen
-        abs_x = max(0.0, min(abs_x, sx_screen - 1.0))
-        abs_y = max(0.0, min(abs_y, sy_screen - 1.0))
-        positions[i] = (abs_x, abs_y)
+        positions = timing.grid_points(quad, cols, rows, count)
+    except ValueError as e:
+        # may run on the F6 capture thread, so the message goes through root.after
+        root.after(0, lambda m=str(e): (output_text.insert(tk.END, f"Grid: {m}\n"), output_text.see(tk.END)))
+        return
 
     last_overlay_mapping = {
-        'H': H,
         'cols': cols,
         'rows': rows,
-        'cell_w': cell_w,
-        'cell_h': cell_h,
-        'origin_x': origin_x,
-        'origin_y': origin_y,
+        'cell_w': width / cols,
+        'cell_h': height / rows,
         'width': width,
         'height': height,
-        'min_x': x1,
-        'min_y': y1,
-        'count': effective_ticks,
+        'min_x': min(xs),
+        'min_y': min(ys),
+        'count': count,
     }
     tick_positions = positions
-    overlay_dirty = True
 
 # ---------------- NBS loader ----------------
 def load_nbs():
-    global song_ticks, notes_by_tick, tempo, active_ticks, active_tick_index
+    global chain
 
     if _warn_if_run_active("load a new song"):
         return
@@ -543,80 +287,44 @@ def load_nbs():
 
     try:
         song = pynbs.read(file_path)
+        tempo = float(song.header.tempo)
+        changer_ids = {16 + i for i, inst in enumerate(song.instruments)
+                       if getattr(inst, 'name', '') == 'Tempo Changer'}
+        tempo_changes = {n.tick: n.pitch / 15.0 for n in song.notes if n.instrument in changer_ids}
+        keys_by_tick, skipped = {}, 0
+        for n in song.notes:
+            if n.instrument in changer_ids:
+                continue
+            if timing.NOTE_MIN <= n.key <= timing.NOTE_MAX:
+                keys_by_tick.setdefault(n.tick, []).append(n.key)
+            else:
+                skipped += 1
+        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes)
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
         output_text.see(tk.END)
         return
 
-    try:
-        tempo = float(song.header.tempo)
-    except Exception:
-        tempo = 0.0
-    try:
-        header_length = int(song.header.song_length)
-    except Exception:
-        header_length = 0
-
     notes_by_tick.clear()
-    max_tick = 0
+    notes_by_tick.update(keys_by_tick)
+    chain = new_chain
 
-    global tempo_changes, tempo_change_ticks_sorted
-    tempo_changes = {}
-    tempo_changer_ids = set()
-    try:
-        for idx, inst in enumerate(song.instruments):
-            if getattr(inst, 'name', '') == 'Tempo Changer':
-                tempo_changer_ids.add(16 + idx)
-        for n in song.notes:
-            if n.instrument in tempo_changer_ids:
-                tempo_changes[n.tick] = n.pitch / 15.0
-    except Exception as e:
-        output_text.insert(tk.END, f"Tempo Changer scan skipped: {e}\n")
-    tempo_change_ticks_sorted = sorted(tempo_changes.keys())
-
-    for n in song.notes:
-        if NOTE_MIN <= n.key <= NOTE_MAX:
-            if n.instrument not in tempo_changer_ids:  # skip Tempo Changer notes
-                notes_by_tick.setdefault(n.tick, []).append(n)
-                if n.tick > max_tick:
-                    max_tick = n.tick
-
-    song_ticks = max(header_length, max_tick + 1)
-
-    active_ticks = [t for t in range(song_ticks) if notes_by_tick.get(t)]
-    active_tick_index = {t: i for i, t in enumerate(active_ticks)}
-
+    fillers = sum(c.tick is None for c in chain)
     output_text.delete(1.0, tk.END)
-    output_text.insert(tk.END, f"Loaded: {os.path.basename(file_path)}\n")
-    output_text.insert(tk.END, f"Header ticks: {header_length}, derived ticks: {song_ticks}\n")
-    output_text.insert(tk.END, f"Total raw ticks: {song_ticks}  |  Empty ticks compressed away: {song_ticks - len(active_ticks)}\n")
-    output_text.insert(tk.END, f">>> DELAY BLOCKS NEEDED: {len(active_ticks)} <<<\n")
-    output_text.insert(tk.END, "Tick | Delay(s) | Notes\n")
+    output_text.insert(tk.END, f"Loaded: {os.path.basename(file_path)}  |  tempo {tempo:g} t/s, "
+                               f"{len(tempo_changes)} tempo change(s)\n")
+    output_text.insert(tk.END, f"Connections: {sum(len(k) for k in notes_by_tick.values())}"
+                               f"  |  skipped {skipped} note(s) outside F#0..F#24\n")
+    output_text.insert(tk.END, f">>> DELAY BLOCKS NEEDED: {len(chain)} <<<"
+                               f"{f'  ({fillers} empty, for gaps over 10 s)' if fillers else ''}\n")
+    output_text.insert(tk.END, f"Tool 6 groups: {len(timing.tool6_groups(chain))}\n")
+    output_text.insert(tk.END, "Cell | Tick | Delay(s) | Notes\n")
     output_text.insert(tk.END, "-" * 60 + "\n")
-
-    last_active_tick = -1
-    for tick in range(song_ticks):
-        notes_in_tick = notes_by_tick.get(tick, [])
-        if notes_in_tick:
-            # Splits at any Tempo Changer point inside this gap, so a tempo
-            # change sitting on an empty tick between two notes is priced
-            # correctly instead of the whole gap using one end's tempo.
-            delay_sec = _delay_across_range(last_active_tick, tick)
-            notes_str = ", ".join([
-                f"(L{n.layer}, {instrument_to_name(n.instrument)}, {key_to_note_name(n.key)})"
-                for n in notes_in_tick
-            ])
-            output_text.insert(tk.END, f"{tick:3d} | {delay_sec:7.4f} | {notes_str}\n")
-            last_active_tick = tick
-        else:
-            output_text.insert(tk.END, f"{tick:3d} |  0.0000 | <empty — added to next>\n")
-
+    for i, cell in enumerate(chain):
+        notes_str = ", ".join(timing.note_name(k) for k in notes_by_tick.get(cell.tick, []))
+        tick_str = "-" if cell.tick is None else str(cell.tick)
+        output_text.insert(tk.END, f"{i:4d} | {tick_str:>4} | {cell.value_cs / 100:8.2f} | {notes_str or '<empty>'}\n")
     output_text.insert(tk.END, "-" * 60 + "\n")
-
-    if tempo_changes:
-        output_text.insert(tk.END, f"\nTempo Changer: {len(tempo_changes)} change(s) detected.\n")
-        for t, ts in sorted(tempo_changes.items()):
-            output_text.insert(tk.END, f"  tick {t}: {ts*15:.0f} BPM ({ts:.4f} t/s)\n")
 
     compute_required_counts()
 
@@ -801,8 +509,7 @@ def _f6_global_handler(evt):
 # ---------------- Overlay ----------------
 def create_overlay(preview=False):
     global overlay_window, overlay_canvas, overlay_transparent_supported, _last_drawn_params
-    tl = delay_grid.get("top_left"); br = delay_grid.get("bottom_right")
-    if not tl or not br or song_ticks <= 0:
+    if None in delay_grid.values() or not chain:
         destroy_overlay(); return
 
     pts = [p for p in delay_grid.values() if p]
@@ -877,7 +584,7 @@ def update_overlay():
     global _last_drawn_params, overlay_dirty
     if overlay_canvas is None:
         return
-    if last_overlay_mapping is None:
+    if last_overlay_mapping is None or tick_positions is None:
         return
 
     # collect current visual params to detect change
@@ -888,16 +595,10 @@ def update_overlay():
     except Exception:
         user_dot_size = None
 
-    try:
-        skew_x = float(skew_x_var.get())
-        skew_y = float(skew_y_var.get())
-    except Exception:
-        skew_x = 0.0; skew_y = 0.0
-
     params = (
         last_overlay_mapping['cols'], last_overlay_mapping['rows'],
         last_overlay_mapping['width'], last_overlay_mapping['height'],
-        user_dot_size, skew_x, skew_y, overlay_transparent_supported
+        user_dot_size, overlay_transparent_supported
     )
 
     # If nothing changed and overlay is not marked dirty, skip redraw
@@ -921,45 +622,15 @@ def update_overlay():
 
     color = "red" if overlay_transparent_supported else "white"
 
-    # if we have precomputed positions, draw them relative to overlay
-    if tick_positions is not None:
-        # draw only visible ticks within overlay bounds
-        for i, (abs_x, abs_y) in enumerate(tick_positions):
-            x_local = abs_x - min_x
-            y_local = abs_y - min_y
-            if not (math.isfinite(x_local) and math.isfinite(y_local)):
-                continue
-            if x_local < -dot_r or x_local > width + dot_r or y_local < -dot_r or y_local > height + dot_r:
-                continue
-            x1 = int(round(x_local - dot_r)); y1 = int(round(y_local - dot_r))
-            x2 = int(round(x_local + dot_r)); y2 = int(round(y_local + dot_r))
-            # create simple oval; avoid extra options
-            overlay_canvas.create_oval(x1, y1, x2, y2, fill=color, outline="")
-    else:
-        # fallback: draw by computing coords on the fly (rare)
-        cols = last_overlay_mapping['cols']; rows = last_overlay_mapping['rows']
-        cell_w = last_overlay_mapping['cell_w']; cell_h = last_overlay_mapping['cell_h']
-        H = last_overlay_mapping['H']
-        origin_x = last_overlay_mapping['origin_x']; origin_y = last_overlay_mapping['origin_y']
-        for i in range(song_ticks):
-            col = i % cols
-            row = i // cols
-            sx = (col + 0.5) * cell_w
-            sy = (row + 0.5) * cell_h
-            x_local, y_local = apply_homography(H, sx, sy)
-            # pixel-based skew
-            center_x = width / 2.0; center_y = height / 2.0
-            dx = (x_local - center_x) / center_x if center_x != 0 else 0.0
-            dy = (y_local - center_y) / center_y if center_y != 0 else 0.0
-            try:
-                skew_x = float(skew_x_var.get()); skew_y = float(skew_y_var.get())
-            except Exception:
-                skew_x = 0.0; skew_y = 0.0
-            x_local = x_local + dx * skew_x * center_x
-            y_local = y_local + dy * skew_y * center_y
-            x1 = int(round(x_local - dot_r)); y1 = int(round(y_local - dot_r))
-            x2 = int(round(x_local + dot_r)); y2 = int(round(y_local + dot_r))
-            overlay_canvas.create_oval(x1, y1, x2, y2, fill=color, outline="")
+    # draw only cells within overlay bounds, relative to the overlay window
+    for abs_x, abs_y in tick_positions:
+        x_local = abs_x - min_x
+        y_local = abs_y - min_y
+        if x_local < -dot_r or x_local > width + dot_r or y_local < -dot_r or y_local > height + dot_r:
+            continue
+        x1 = int(round(x_local - dot_r)); y1 = int(round(y_local - dot_r))
+        x2 = int(round(x_local + dot_r)); y2 = int(round(y_local + dot_r))
+        overlay_canvas.create_oval(x1, y1, x2, y2, fill=color, outline="")
 
     overlay_dirty = False
 
@@ -1066,224 +737,89 @@ def _send_input_mouse(ax, ay, flags):
     inp.mi.dwExtraInfo = None
     SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
-def move_and_click_abs(x, y, pause_before_click=0.006):
-    """Teleport to (x,y), do one small relative nudge to force a non-zero
-    mouse delta, wait one frame (based on user's expected FPS), then click.
+def move_and_click_abs(x, y):
+    """Jump next to the target and onto it (the game needs a non-zero mouse delta to notice it),
+    then click. Every step lasts whole frames (1 / FPS) so the game takes it in its input step.
     """
+    for px in (x + nudge_px, x):
+        ax, ay = to_absolute_coords(px, y)
+        _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
+        time.sleep(WIGGLE_FRAMES * frame_s)
+    _send_input_mouse(0, 0, MOUSEEVENTF_LEFTDOWN)
     try:
-        ax, ay = to_absolute_coords(x, y)
-        _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
-
-        try:
-            amp = float(wiggle_amp_var.get())
-            if amp <= 0:
-                amp = 1.0
-        except Exception:
-            amp = 1.0
-
-        nudge_x = x + amp
-        nax, nay = to_absolute_coords(nudge_x, y)
-        _send_input_mouse(nax, nay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
-        time.sleep(0.003)
-        nudge_x2 = x - amp
-        nax2, nay2 = to_absolute_coords(nudge_x2, y)
-        _send_input_mouse(nax2, nay2, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
-
-        # Wait one frame based on the user's own lowest expected FPS.
-        # Lower FPS = longer frame time = more wait needed for the game
-        # to actually process the new cursor position before we click.
-        try:
-            fps = float(expected_fps_var.get())
-            if fps <= 0:
-                fps = 30.0
-        except Exception:
-            fps = 30.0
-        frame_time = 1.0 / fps
-
-        time.sleep(max(pause_before_click, frame_time))
-
-        ax, ay = to_absolute_coords(x, y)
-        _send_input_mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
-        time.sleep(0.004)
-
-        _send_input_mouse(0, 0, MOUSEEVENTF_LEFTDOWN)
-        time.sleep(0.010)
+        time.sleep(HOLD_FRAMES * frame_s)
+    finally:
         _send_input_mouse(0, 0, MOUSEEVENTF_LEFTUP)
-        time.sleep(0.004)
-    except Exception:
-        try:
-            ctypes.windll.user32.SetCursorPos(int(round(x + 1)), int(round(y)))
-            fps = 30.0
-            try:
-                fps = float(expected_fps_var.get())
-                if fps <= 0: fps = 30.0
-            except Exception:
-                pass
-            time.sleep(1.0 / fps)
-            ctypes.windll.user32.SetCursorPos(int(round(x)), int(round(y)))
-            ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-        except Exception:
-            pass
 
 
 # ---------------- Delay tool automation ----------------
 
-def apply_delay_tool():
-    """Use the in-game delay tool (slot 6 / Delay Timer UI) to set delay
-    times on all delay blocks.
+def _hold_key_and_click(key, points):
+    """Click every point with `key` held down (Ctrl / Shift multi-select); stops early on F7."""
+    keyboard.press(key)
+    try:
+        time.sleep(KEY_FRAMES * frame_s)
+        for x, y in points:
+            if stop_play:
+                break
+            move_and_click_abs(x, y)
+    finally:
+        # Always release — even if stop_play fired or an exception occurred
+        try:
+            keyboard.release(key)
+        except Exception:
+            pass
+    time.sleep(KEY_FRAMES * frame_s)
 
-    For each non-empty tick (active tick), we compute the total time since
-    the previous active tick via _delay_across_range() -- which correctly
-    splits the gap at any Tempo Changer point sitting on an empty tick in
-    between -- then quantize it to game resolution (0.01, min 0.05), group
-    equal values and apply them using the captured delay_tool_pos.
+
+def apply_delay_tool(settings):
+    """Use the in-game delay tool (slot 6 / Delay Timer UI) to set delay times on all delay
+    blocks: one pass per value (timing.tool6_groups), Shift-click to select, paste the value.
     """
-    global tempo, active_ticks, tick_positions, delay_tool_pos, stop_play
-
     def _log(msg):
         root.after(0, lambda m=msg: output_text.insert(tk.END, m))
 
-    if tempo <= 0:
-        _log("Song tempo is 0 or unknown — can't compute delay values.\n")
-        return
-    if not active_ticks or tick_positions is None:
-        _log("No active ticks or tick positions; delay tool step skipped.\n")
+    if not chain or tick_positions is None:
+        _log("No delay cells or positions; delay tool step skipped.\n")
         return
     if delay_tool_pos is None:
         _log("Delay Timer UI position not captured; delay tool step skipped.\n")
         return
 
-    # Equip tool 6 via equip_tool so we only press the key if needed
     equip_tool(6)
-    try:
-        wait_s = float(delay_tool_wait_var.get())
-    except Exception:
-        wait_s = 2.0
-    _interruptible_sleep(wait_s)
+    _interruptible_sleep(settings["tool6_open_s"])
     if stop_play:
         _log("Delay tool aborted by user.\n")
         return
 
-    # Compute continuous delay (seconds) between each active tick and the
-    # previous one, using the same _delay_across_range() the load-time
-    # preview uses. That splits at any Tempo Changer point that lands on an
-    # EMPTY tick inside the gap, so it prices each part of the gap at the
-    # tempo that was actually in effect there -- not the whole gap at one
-    # tempo. This also naturally gives the first delay block the same
-    # "count from tick -1" convention as the preview (no special-casing
-    # idx == 0 needed anymore).
-    delays = []  # same length as active_ticks
-    if not active_ticks:
-        return
+    groups = timing.tool6_groups(chain)
+    _log(f"Delay tool: {len(groups)} delay group(s) to apply.\n")
 
-    prev_tick = -1
-    for tick in active_ticks:
-        delay_sec = _delay_across_range(prev_tick, tick)
-        delays.append(delay_sec)
-        prev_tick = tick
-
-    # Quantize each delay to game resolution and group by value
-    groups = {}
-    for idx, d in enumerate(delays):
-        q = quantize_delay_to_step(d)
-        if q <= 0.0:
-            continue
-        groups.setdefault(q, []).append(idx)
-
-    if not groups:
-        _log("No positive delays after quantization; nothing to apply.\n")
-        return
-
-    # Fast-path: if every delay block has the same quantized value, one pass covers all
-    if len(groups) == 1:
-        _log("Delay tool: all delays identical — single-pass apply.\n")
-    else:
-        _log(f"Delay tool: {len(groups)} delay groups to apply.\n")
-
-    # Sort groups by the screen position of their first block (top-left to bottom-right)
-    # to minimise total mouse travel distance across the whole delay-tool phase.
-    def _group_sort_key(item):
-        delay_value, indices = item
-        if not indices or tick_positions is None:
-            return (0.0, 0.0)
-        try:
-            x, y = tick_positions[indices[0]]
-            return (y, x)
-        except Exception:
-            return (0.0, 0.0)
-
-    sorted_groups = sorted(groups.items(), key=_group_sort_key)
-
-    for delay_value, indices in sorted_groups:
+    for value_cs, cells in groups:
         if stop_play:
             _log("Delay tool aborted by user.\n")
             return
 
-        # Re-equip tool 6 twice to deselect previous group and re-arm tool
-        try:
-            keyboard.press_and_release('6')
-            time.sleep(0.03)
-            keyboard.press_and_release('6')
-            time.sleep(0.03)
-        except Exception:
-            pass
+        # Press 6 twice to deselect the previous group and re-arm the tool
+        _press('6')
+        _press('6')
 
-        # Multi-select the delay blocks for this group:
-        # - first click without Shift to start selection
-        # - remaining clicks with Shift held to extend selection
-        if indices:
-            sorted_indices = sorted(indices)
-        else:
-            sorted_indices = []
-
-        if not sorted_indices:
-            continue
-
-        # First delay: normal click
-        first_i = sorted_indices[0]
-        try:
-            x0, y0 = tick_positions[first_i]
-        except Exception:
-            x0 = y0 = None
-        if x0 is not None:
-            move_and_click_abs(x0, y0, pause_before_click=0.004)
-            time.sleep(DELAY_TOOL_SELECT_GAP)
-
-        # Remaining delays: Shift-click to add to selection
-        rest_indices = sorted_indices[1:]
-        if rest_indices:
-            try:
-                keyboard.press('shift')
-                for i in rest_indices:
-                    if stop_play:
-                        break
-                    try:
-                        x, y = tick_positions[i]
-                    except Exception:
-                        continue
-                    move_and_click_abs(x, y, pause_before_click=0.004)
-                    time.sleep(DELAY_TOOL_SELECT_GAP)
-            finally:
-                # Always release shift — even if stop_play fired or an exception occurred
-                try:
-                    keyboard.release('shift')
-                except Exception:
-                    pass
+        move_and_click_abs(*tick_positions[cells[0]])
+        if len(cells) > 1:
+            _hold_key_and_click('shift', [tick_positions[i] for i in cells[1:]])
 
         if stop_play:
             _log("Delay tool aborted by user during selection.\n")
             return
 
         # Focus the Delay Timer UI, paste value, press Enter
-        x_ui, y_ui = delay_tool_pos
-        _interruptible_sleep(DELAY_TOOL_UI_FOCUS_WAIT)
+        _interruptible_sleep(settings["value_wait_s"])
         if stop_play:
             _log("Delay tool aborted by user.\n")
             return
-        move_and_click_abs(x_ui, y_ui, pause_before_click=0.005)
+        move_and_click_abs(*delay_tool_pos)
 
-        value_str = f"{delay_value:.2f}"
+        value_str = f"{value_cs / 100:.2f}"
 
         # Clipboard access must go through the main thread (Tk requirement),
         # and it has to FINISH before ctrl+v fires right below -- so this is
@@ -1295,150 +831,48 @@ def apply_delay_tool():
             root.clipboard_append(v)
         _tk_call_sync(_set_clipboard)
 
-        try:
-            keyboard.press_and_release('ctrl+v')
-            time.sleep(0.03)
-            keyboard.press_and_release('enter')
-        except Exception:
-            pass
+        _press('ctrl+v')
+        _press('enter')
+        # press 6 twice to save and deselect
+        _press('6')
+        _press('6')
 
-        # Small pause, then press 6 twice to save and deselect
-        time.sleep(DELAY_TOOL_APPLY_GAP)
-        try:
-            keyboard.press_and_release('6')
-            time.sleep(0.03)
-            keyboard.press_and_release('6')
-        except Exception:
-            pass
-
-        _log(f"Delay tool: applied {value_str} to {len(indices)} delays.\n")
+        _log(f"Delay tool: applied {value_str} to {len(cells)} delays.\n")
 
 
 # ---------------- Play logic ----------------
-def play_song_thread():
-    """Runs the Make Song build. Guarded / flagged by play_song(), which sets
-    is_building=True synchronously before this is ever called and clears it
-    once the whole countdown+build sequence is done -- this function itself
-    no longer manages that flag.
+def play_song_thread(settings):
+    """Runs the Make Song build, one batch (note, capture slot) at a time: click the batch's
+    first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
+    Guarded / flagged by play_song(), which sets is_building and checked the note captures.
     """
-    global song_ticks, notes_by_tick, note_positions, tempo, stop_play, active_ticks, current_tool
+    global current_tool
 
     def _log(msg):
         root.after(0, lambda m=msg: output_text.insert(tk.END, m))
 
     current_tool = None  # force real re-equip at start of every new build, ignore stale cache
-
-    if song_ticks <= 0:
-        _log("No song loaded.\n"); return
-
-    compute_required_counts()
-
-    if not active_ticks:
-        _log("No non-empty ticks after compression. Nothing to build.\n")
-        return
-
-    stop_play = False
+    batches = timing.plan_batches(chain, notes_by_tick)
     equip_tool(4)
 
-    note_to_delays = {}
-
-    for i, tick in enumerate(active_ticks):
-        notes_in_tick = notes_by_tick.get(tick, [])
-        slot_counter = {}
-        for n in notes_in_tick:
-            name = key_to_note_name(n.key)
-            slot = slot_counter.get(name, 0)
-            slot_counter[name] = slot + 1
-            note_to_delays.setdefault(name, []).append((i, slot))
-
-    for note, entries in note_to_delays.items():
-        max_slot = max(slot for _, slot in entries)
-        needed = max_slot + 1
-        while len(note_positions.get(note, [])) < needed:
-            _log(f"Waiting for {needed - len(note_positions.get(note, []))} capture(s) for {note}... Press F6.\n")
-            waited = 0.0
-            while len(note_positions.get(note, [])) < needed and waited < 10.0:
-                if stop_play: break
-                time.sleep(0.1); waited += 0.1
-            if stop_play: break
-            if len(note_positions.get(note, [])) < needed:
-                _log(f"Insufficient captures for {note}; will skip missing.\n")
-                break
-        if stop_play: break
-
-    if stop_play:
-        _log("Stopped before build started.\n")
-        return
-
-    # Process notes with the most connections first — while the game/PC
-    # is freshest — rather than saving the heaviest, laggiest batches for last.
-    sorted_notes = sorted(note_to_delays.items(), key=lambda item: len(item[1]), reverse=True)
-
-    for note, entries in sorted_notes:
+    for n, batch in enumerate(batches, 1):
         if stop_play:
-            _log("Stopped.\n"); break
+            _log("Stopped.\n")
+            return
+        _log(f"[{n}/{len(batches)}] {batch.note} #{batch.slot + 1}: {len(batch.cells)} delay(s), "
+             f"{batch.connections_before} connection(s) already in the build\n")
 
-        positions = note_positions.get(note, [])
+        move_and_click_abs(*tick_positions[batch.cells[0]])
+        if len(batch.cells) > 1:
+            _hold_key_and_click('ctrl', [tick_positions[i] for i in batch.cells[1:]])
+        if stop_play:
+            _log("Stopped during selection — some delays may still be selected.\n")
+            return
 
-        slots = {}
-        for (tick_idx, slot) in entries:
-            slots.setdefault(slot, []).append(tick_idx)
-
-        _log(f"Building {note}: {len(entries)} connection(s) across {len(slots)} capture(s).\n")
-
-        for slot, tick_indices in slots.items():
-            if stop_play: break
-
-            if slot >= len(positions):
-                _log(f"  Missing capture slot {slot} for {note}, skipping.\n")
-                continue
-
-            note_x, note_y = positions[slot]
-            equip_tool(4)
-
-            if not tick_indices:
-                continue
-
-            first_idx = tick_indices[0]
-            tp = tick_positions[first_idx] if tick_positions and first_idx < len(tick_positions) else None
-            if tp is None:
-                _log(f"  No position for tick index {first_idx}, skipping.\n")
-                continue
-
-            move_and_click_abs(tp[0], tp[1])
-            time.sleep(SELECT_CLICK_GAP)
-
-            rest = tick_indices[1:]
-            if rest:
-                try:
-                    keyboard.press('ctrl')
-                    for tick_idx in rest:
-                        if stop_play: break
-                        tp = tick_positions[tick_idx] if tick_positions and tick_idx < len(tick_positions) else None
-                        if tp is None:
-                            continue
-                        move_and_click_abs(tp[0], tp[1])
-                        time.sleep(SELECT_CLICK_GAP)
-                finally:
-                    try:
-                        keyboard.release('ctrl')
-                    except Exception:
-                        pass
-
-            if stop_play: break
-
-            time.sleep(SELECT_CLICK_GAP)
-            move_and_click_abs(note_x, note_y)
-
-            # Flat wait after connecting this slot's note (doesn't scale with
-            # number of delay-ticks connected).
-            try:
-                base_ms = float(move_to_delay_var.get())
-            except Exception:
-                base_ms = 200.0
-            _interruptible_sleep(base_ms / 1000.0)
-            if stop_play:
-                break
+        move_and_click_abs(*note_positions[batch.note][batch.slot])
+        _interruptible_sleep(timing.wait_after_note(
+            settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
+            len(batch.cells), batch.connections_before))
 
     _log("Build done. Use 'Set Delays' to apply timing.\n")
 
@@ -1449,27 +883,35 @@ def _grid_preflight_warnings():
     """
     warnings = []
 
-    if not delay_grid.get("top_left") or not delay_grid.get("bottom_right"):
-        warnings.append("  ✗ Delay grid corners not set (Top Left / Bottom Right)")
-        return warnings  # no point checking cols/rows without corners
-
-    if last_overlay_mapping is None or tick_positions is None:
-        warnings.append("  ✗ Grid mapping not computed — set corners again or click Apply Grid")
-        return warnings
-
-    cols = last_overlay_mapping.get('cols', 0)
-    rows = last_overlay_mapping.get('rows', 0)
-    needed = len(active_ticks)
-
-    if cols <= 0 or rows <= 0:
-        warnings.append("  ✗ Invalid grid size (cols/rows must be at least 1)")
-    elif cols * rows < needed:
-        warnings.append(
-            f"  ✗ Grid too small: {cols}x{rows} = {cols*rows} cells, but {needed} delay block(s) are needed. "
-            f"Clear Cols/Rows overrides or increase them."
-        )
-
+    if None in delay_grid.values():
+        warnings.append("  ✗ Delay grid corners not set (all 4: Top Left, Top Right, Bottom Right, Bottom Left)")
+    elif last_overlay_mapping is None or tick_positions is None:
+        warnings.append("  ✗ Grid mapping not computed — check the 'Grid:' message above "
+                        "(corner order, or Cols/Rows too small for the delay count)")
     return warnings
+
+
+def _start_settings():
+    """Read and check the timing numbers in the Tk thread and set frame_s / nudge_px for the run.
+    Raises ValueError with a message for the player."""
+    global frame_s, nudge_px
+    try:
+        s = {
+            "fps": float(expected_fps_var.get()),
+            "nudge_px": float(wiggle_amp_var.get()),
+            "base_s": float(wait_base_var.get()),
+            "per_delay_ms": float(wait_per_delay_var.get()),
+            "per_100_conn_ms": float(wait_per_100_conn_var.get()),
+            "tool6_open_s": float(delay_tool_wait_var.get()),
+            "value_wait_s": float(value_field_wait_var.get()),
+        }
+    except (tk.TclError, ValueError):
+        raise ValueError("Timing settings must be numbers") from None
+    if s["fps"] <= 0 or min(s.values()) < 0:
+        raise ValueError("FPS must be above 0 and every wait 0 or more")
+    frame_s = 1 / s["fps"]
+    nudge_px = max(1.0, s["nudge_px"])
+    return s
 
 
 def play_song():
@@ -1486,10 +928,14 @@ def play_song():
     # ---------------- Pre-flight checks ----------------
     warnings = []
 
-    if song_ticks <= 0 or not active_ticks:
+    if not chain:
         warnings.append("  ✗ No NBS file loaded (or file has no notes)")
 
     warnings.extend(_grid_preflight_warnings())
+    try:
+        settings = _start_settings()
+    except ValueError as e:
+        warnings.append(f"  ✗ {e}")
 
     # Check that every note the song needs has at least one captured position
     missing_notes = []
@@ -1546,7 +992,7 @@ def play_song():
                 time.sleep(1.0)
             if not stop_play:
                 root.after(0, lambda: (output_text.insert(tk.END, "GO!\n"), output_text.see(tk.END)))
-                play_song_thread()
+                play_song_thread(settings)
         finally:
             is_building = False
 
@@ -1594,7 +1040,7 @@ for i, note in enumerate(NOTE_NAMES):
 corner_frame = tk.Frame(root)
 corner_frame.pack(fill="x", padx=6, pady=(4,0))
 corner_buttons = {}
-for corner in ["top_left","bottom_right"]:
+for corner in CORNERS:
     btn = tk.Button(corner_frame, text=corner.replace("_"," ").title(), width=14, command=lambda c=corner: capture_grid_corner(c))
     btn.pack(side="left", padx=6)
     corner_buttons[corner] = btn
@@ -1611,7 +1057,7 @@ tk.Label(ctrl3, text="Mouse nudge (px):").pack(side="left")
 wiggle_amp_spin = tk.Spinbox(ctrl3, from_=1.0, to=20.0, increment=0.5, width=5, textvariable=wiggle_amp_var)
 wiggle_amp_spin.pack(side="left", padx=4)
 
-tk.Label(ctrl3, text="Lowest expected FPS:").pack(side="left", padx=(8,0))
+tk.Label(ctrl3, text="Lowest expected FPS (1 frame = 1/FPS):").pack(side="left", padx=(8,0))
 fps_spin = tk.Spinbox(ctrl3, from_=5, to=240, increment=5, width=5, textvariable=expected_fps_var)
 fps_spin.pack(side="left", padx=4)
 
@@ -1655,17 +1101,19 @@ apply_grid_btn.pack(side="left", padx=6)
 # dot size + movement controls (compact)
 dot_size_var = tk.IntVar(value=2)
 
-# NEW: timing settings (ms)
-move_to_delay_var      = tk.DoubleVar(value=100.0)  # base ms after clicking a note to finalize connection
-per_note_penalty_var   = tk.DoubleVar(value=50.0)   # UNUSED (kept only so nothing else breaks if referenced)
+# Timing (defaults with margin: fewer mistakes matter more than speed)
+# Wait after each note click = base + per delay in the batch + per 100 connections already built
+wait_base_var = tk.DoubleVar(value=1.0)           # s
+wait_per_delay_var = tk.DoubleVar(value=3.0)      # ms per delay in the batch (server lag)
+wait_per_100_conn_var = tk.DoubleVar(value=10.0)  # ms per 100 connections in the build (client lag)
+delay_tool_wait_var = tk.DoubleVar(value=2.0)     # s: Tool 6 window opening
+value_field_wait_var = tk.DoubleVar(value=0.6)    # s: before clicking the Tool 6 value field
 
-# Wait before the in-game Delay Timer UI is used (seconds).
-# This gives the game time to show the Tool 6 window. Hidden from the UI
-# (see below) since it's rarely tuned — kept as a fixed internal default.
-delay_tool_wait_var = tk.DoubleVar(value=2.0)
+def _spin(parent, label, var, to, increment, padx=(8, 0)):
+    tk.Label(parent, text=label).pack(side="left", padx=padx)
+    tk.Spinbox(parent, from_=0, to=to, increment=increment, width=6, textvariable=var).pack(side="left", padx=4)
 
-# place smaller control widgets
-# Row 1: dot + timing
+# Row 1: dot size + wait after a note click
 ctrl2 = tk.Frame(root)
 ctrl2.pack(fill="x", padx=6)
 
@@ -1673,121 +1121,15 @@ tk.Label(ctrl2, text="Overlay dot size (px):").pack(side="left")
 dot_size_spin = tk.Spinbox(ctrl2, from_=1, to=8, width=3, textvariable=dot_size_var)
 dot_size_spin.pack(side="left", padx=4)
 
-tk.Label(ctrl2, text="Wait after connecting (ms):").pack(side="left", padx=(8,0))
-move_to_delay_spin = tk.Spinbox(ctrl2, from_=0.0, to=2000.0, increment=10.0, width=6, textvariable=move_to_delay_var)
-move_to_delay_spin.pack(side="left", padx=4)
+_spin(ctrl2, "Wait after note: base (s)", wait_base_var, 30, 0.1)
+_spin(ctrl2, "+ ms/delay", wait_per_delay_var, 100, 0.5, padx=(4, 0))
+_spin(ctrl2, "+ ms/100 connections", wait_per_100_conn_var, 1000, 1, padx=(4, 0))
 
-#tk.Label(ctrl2, text="+ms/note:").pack(side="left", padx=(6,0))
-#per_note_spin = tk.Spinbox(ctrl2, from_=0.0, to=500.0, increment=5.0, width=5, textvariable=per_note_penalty_var)
-#per_note_spin.pack(side="left", padx=4)
+# Options row (always on top checkbox is added below)
+options_frame = tk.Frame(root)
+options_frame.pack(fill="x", padx=6, pady=(6,4))
 
-# Hidden control — kept as fixed internal value (delay_tool_wait_var default
-# above), no longer user-adjustable in the panel.
-delay_wait_label = tk.Label(ctrl2, text="Tool 6 UI open delay (s):")
-delay_wait_spin = tk.Spinbox(ctrl2, from_=0.0, to=10.0, increment=0.5, width=5, textvariable=delay_tool_wait_var)
-# delay_wait_label.pack(side="left", padx=(8,0))
-# delay_wait_spin.pack(side="left", padx=4)
-
-# Skew controls (small)
-skew_frame = tk.Frame(root)
-skew_frame.pack(fill="x", padx=6, pady=(6,4))
-
-# Use DoubleVar to hold numeric values; entries display formatted 0.00 and buttons adjust by 0.01
-skew_x_var = tk.DoubleVar(value=0.0)
-skew_y_var = tk.DoubleVar(value=0.0)
-
-tk.Label(skew_frame, text="Skew X").pack(side="left")
-skew_x_entry = tk.Entry(skew_frame, width=8)
-skew_x_entry.pack(side="left", padx=6)
-skew_x_entry.insert(0, "0.00")
-
-def apply_skew_x(e=None):
-    if _warn_if_run_active("change Skew X"):
-        return
-    try:
-        v = float(skew_x_entry.get())
-    except Exception:
-        v = 0.0
-    skew_x_var.set(v)
-    skew_x_entry.delete(0, tk.END)
-    skew_x_entry.insert(0, f"{v:.2f}")
-    # mapping changed
-    update_mapping()
-    update_or_create_overlay()
-
-skew_x_entry.bind("<Return>", apply_skew_x)
-
-# +/- buttons for Skew X
-def _inc_skew_x():
-    if _warn_if_run_active("change Skew X"):
-        return
-    v = round(skew_x_var.get() + 0.01, 2)
-    skew_x_var.set(v)
-    skew_x_entry.delete(0, tk.END); skew_x_entry.insert(0, f"{v:.2f}")
-    update_mapping(); update_or_create_overlay()
-
-def _dec_skew_x():
-    if _warn_if_run_active("change Skew X"):
-        return
-    v = round(skew_x_var.get() - 0.01, 2)
-    skew_x_var.set(v)
-    skew_x_entry.delete(0, tk.END); skew_x_entry.insert(0, f"{v:.2f}")
-    update_mapping(); update_or_create_overlay()
-
-tk.Button(skew_frame, text="+0.01", width=5, command=_inc_skew_x).pack(side="left", padx=2)
-tk.Button(skew_frame, text="-0.01", width=5, command=_dec_skew_x).pack(side="left", padx=2)
-
-tk.Label(skew_frame, text="Skew Y").pack(side="left", padx=(8,0))
-skew_y_entry = tk.Entry(skew_frame, width=8)
-skew_y_entry.pack(side="left", padx=6)
-skew_y_entry.insert(0, "0.00")
-
-def apply_skew_y(e=None):
-    if _warn_if_run_active("change Skew Y"):
-        return
-    try:
-        v = float(skew_y_entry.get())
-    except Exception:
-        v = 0.0
-    skew_y_var.set(v)
-    skew_y_entry.delete(0, tk.END)
-    skew_y_entry.insert(0, f"{v:.2f}")
-    update_mapping(); update_or_create_overlay()
-
-skew_y_entry.bind("<Return>", apply_skew_y)
-
-# +/- buttons for Skew Y
-def _inc_skew_y():
-    if _warn_if_run_active("change Skew Y"):
-        return
-    v = round(skew_y_var.get() + 0.01, 2)
-    skew_y_var.set(v)
-    skew_y_entry.delete(0, tk.END); skew_y_entry.insert(0, f"{v:.2f}")
-    update_mapping(); update_or_create_overlay()
-
-def _dec_skew_y():
-    if _warn_if_run_active("change Skew Y"):
-        return
-    v = round(skew_y_var.get() - 0.01, 2)
-    skew_y_var.set(v)
-    skew_y_entry.delete(0, tk.END); skew_y_entry.insert(0, f"{v:.2f}")
-    update_mapping(); update_or_create_overlay()
-
-tk.Button(skew_frame, text="+0.01", width=5, command=_inc_skew_y).pack(side="left", padx=2)
-tk.Button(skew_frame, text="-0.01", width=5, command=_dec_skew_y).pack(side="left", padx=2)
-
-def _reset_skew():
-    if _warn_if_run_active("reset skew"):
-        return
-    skew_x_var.set(0.0); skew_y_var.set(0.0)
-    skew_x_entry.delete(0, tk.END); skew_x_entry.insert(0, "0.00")
-    skew_y_entry.delete(0, tk.END); skew_y_entry.insert(0, "0.00")
-    update_mapping(); update_or_create_overlay()
-
-reset_skew_btn = tk.Button(skew_frame, text="Reset Skew", command=_reset_skew)
-reset_skew_btn.pack(side="left", padx=6)
-
-# Delay tool controls: capture the Delay Timer UI position + rounding mode
+# Delay tool controls: capture the Delay Timer UI position + Tool 6 waits
 delay_tool_frame = tk.Frame(root)
 delay_tool_frame.pack(fill="x", padx=6, pady=(4,4))
 
@@ -1830,12 +1172,8 @@ def capture_delay_tool_pos():
 
 delay_tool_btn.config(command=capture_delay_tool_pos)
 
-# Round mode: down (faster) or up (longer) when snapping to game step (e.g. 0.05)
-round_mode_var = tk.StringVar(value="down")
-
-tk.Label(delay_tool_frame, text="Delay rounding:").pack(side="left", padx=(8,0))
-tk.Radiobutton(delay_tool_frame, text="Down (faster)", variable=round_mode_var, value="down").pack(side="left", padx=2)
-tk.Radiobutton(delay_tool_frame, text="Up (slower)", variable=round_mode_var, value="up").pack(side="left", padx=2)
+_spin(delay_tool_frame, "Tool 6 open (s)", delay_tool_wait_var, 10, 0.5)
+_spin(delay_tool_frame, "Before value field (s)", value_field_wait_var, 10, 0.1)
 
 overlay_status_var = tk.StringVar(value="Overlay: hidden")
 status_label = tk.Label(root, textvariable=overlay_status_var)
@@ -1861,6 +1199,11 @@ def run_set_delays():
             "but there'd be no captured UI to paste the number into, so it will "
             "silently do nothing. Capture it first."
         )
+
+    try:
+        settings = _start_settings()
+    except ValueError as e:
+        warnings.append(f"  ✗ {e}")
 
     if warnings:
         output_text.insert(tk.END, "\n⚠ Cannot set delays — fix these issues first:\n")
@@ -1905,7 +1248,7 @@ def run_set_delays():
                 equip_tool(6)
                 root.after(0, lambda: (output_text.insert(tk.END, "Setting delays now!\n"), output_text.see(tk.END)))
                 try:
-                    apply_delay_tool()
+                    apply_delay_tool(settings)
                 except Exception as e:
                     root.after(0, lambda err=e: output_text.insert(tk.END, f"Delay tool error: {err}\n"))
         finally:
@@ -1939,7 +1282,7 @@ def set_always_on_top():
         pass
 
 always_chk = tk.Checkbutton(
-    skew_frame,
+    options_frame,
     text="Always on top",
     variable=always_on_top_var,
     onvalue=True,

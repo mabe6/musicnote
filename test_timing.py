@@ -77,6 +77,31 @@ class CellAtTimeTest(unittest.TestCase):
         self.assertEqual(timing.cell_at_time(chain, 85.0), 2)
 
 
+class GridPointsTest(unittest.TestCase):
+    def test_rectangle_cells_are_centred_half_a_cell_inside_the_outer_corners(self):
+        quad = [(0, 0), (100, 0), (100, 50), (0, 50)]
+        points = timing.grid_points(quad, 4, 2, 7)  # rows filled left to right, last row partial
+        self.assertEqual(len(points), 7)
+        self.assertAlmostEqual(points[0][0], 12.5)
+        self.assertAlmostEqual(points[0][1], 12.5)
+        self.assertAlmostEqual(points[5][0], 37.5)
+        self.assertAlmostEqual(points[5][1], 37.5)
+
+    def test_perspective_centre_is_where_the_diagonals_cross(self):
+        quad = [(0, 0), (100, 0), (80, 100), (20, 100)]
+        (x, y), = timing.grid_points(quad, 1, 1, 1)
+        self.assertAlmostEqual(x, 50)
+        self.assertAlmostEqual(y, 62.5)
+
+    def test_corners_out_of_order_are_rejected(self):
+        with self.assertRaises(ValueError):
+            timing.grid_points([(0, 0), (100, 50), (100, 0), (0, 50)], 2, 2, 4)
+
+    def test_more_cells_than_the_grid_holds_is_rejected(self):
+        with self.assertRaises(ValueError):
+            timing.grid_points([(0, 0), (100, 0), (100, 50), (0, 50)], 2, 2, 5)
+
+
 class WaitTest(unittest.TestCase):
     def test_wait_after_note(self):
         self.assertAlmostEqual(timing.wait_after_note(0.5, 0.001, 0.0001, 300, 2000), 1.0)

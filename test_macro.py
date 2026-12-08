@@ -1,0 +1,129 @@
+"""Kolejność wejścia makra z podstawioną myszą, klawiaturą i zegarem (nic nie trafia do systemu)."""
+import os
+import sys
+import tempfile
+import types
+import unittest
+
+import pynbs
+
+events = []  # ("click", (x, y)) / ("down", key) / ("up", key) / ("key", key) / ("hold", s)
+
+fake_keyboard = types.SimpleNamespace(
+    press=lambda key: events.append(("down", key)),
+    release=lambda key: events.append(("up", key)),
+    press_and_release=lambda key: events.append(("key", key)),
+    on_press_key=lambda *a: None,
+    is_pressed=lambda key: False,
+    unhook_all=lambda: None,
+)
+sys.modules["keyboard"] = fake_keyboard  # przed importem, żeby nie rejestrować globalnych F6/F7
+
+import musicnote  # noqa: E402
+
+FRAME = 1 / 30
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def time(self):
+        return self.now
+
+
+class MacroTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        musicnote.root.withdraw()
+        # 2 t/s: tick 0 i 1 -> dwa delaye po 0,5 s, tick 3 -> 1,0 s
+        song = pynbs.new_file(tempo=2.0)
+        song.notes = [pynbs.Note(tick=0, layer=0, instrument=0, key=33), pynbs.Note(tick=0, layer=1, instrument=0, key=40),
+                      pynbs.Note(tick=1, layer=0, instrument=0, key=33), pynbs.Note(tick=3, layer=0, instrument=0, key=33)]
+        cls.path = os.path.join(tempfile.mkdtemp(), "t.nbs")
+        song.save(cls.path)
+
+    def setUp(self):
+        musicnote.filedialog = types.SimpleNamespace(askopenfilename=lambda **k: self.path)
+        musicnote.load_nbs()
+        musicnote.delay_grid.update(top_left=(100, 100), top_right=(400, 100),
+                                    bottom_right=(400, 200), bottom_left=(100, 200))
+        musicnote.columns_override = 3
+        musicnote.update_mapping()
+        musicnote.note_positions["F#0"] = [(10, 500)]
+        musicnote.note_positions["C#7"] = [(20, 500)]
+        musicnote.delay_tool_pos = (900, 900)
+
+        self.cursor = None
+        self.pressed_at = None
+        self.clock = FakeClock()
+        musicnote.time = self.clock
+        musicnote.to_absolute_coords = lambda x, y: (round(x), round(y))
+        musicnote._send_input_mouse = self.mouse
+        musicnote._tk_call_sync = lambda func: func()
+        musicnote.current_tool = None
+        musicnote.stop_play = False
+        self.settings = musicnote._start_settings()
+        events.clear()
+
+    def mouse(self, x, y, flags):
+        if flags & musicnote.MOUSEEVENTF_MOVE:
+            self.cursor = (x, y)
+        elif flags == musicnote.MOUSEEVENTF_LEFTDOWN:
+            self.pressed_at = self.clock.now
+            events.append(("click", self.cursor))
+        else:
+            events.append(("hold", self.clock.now - self.pressed_at))
+
+    def inputs(self):
+        return [e for e in events if e[0] != "hold"]
+
+    def test_four_corners_give_one_position_per_delay(self):
+        self.assertEqual([(round(x), round(y)) for x, y in musicnote.tick_positions],
+                         [(150, 150), (250, 150), (350, 150)])
+
+    def test_build_selects_with_ctrl_then_clicks_the_note(self):
+        musicnote.play_song_thread(self.settings)
+        c0, c1, c2 = (150, 150), (250, 150), (350, 150)
+        self.assertEqual(self.inputs(), [
+            ("key", "4"),
+            ("click", c0), ("down", "ctrl"), ("click", c1), ("click", c2), ("up", "ctrl"), ("click", (10, 500)),
+            ("click", c0), ("click", (20, 500)),
+        ])
+
+    def test_every_click_is_held_for_a_full_frame(self):
+        musicnote.play_song_thread(self.settings)
+        holds = [s for kind, s in events if kind == "hold"]
+        self.assertTrue(holds)
+        for hold in holds:
+            self.assertGreaterEqual(hold, FRAME - 1e-9)
+
+    def test_wait_after_note_grows_with_batch_size_and_connections(self):
+        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0)
+        waits = []
+        musicnote._interruptible_sleep = lambda s: waits.append(s)
+        try:
+            musicnote.play_song_thread(self.settings)
+        finally:
+            musicnote._interruptible_sleep = ORIGINAL_SLEEP
+        self.assertAlmostEqual(waits[0], 1.0 + 3 * 0.1)             # 3 delaye, 0 połączeń
+        self.assertAlmostEqual(waits[1], 1.0 + 1 * 0.1 + 3 * 0.01)  # 1 delay, 3 połączenia
+
+    def test_delay_tool_selects_each_group_with_shift_and_pastes_its_value(self):
+        pasted = []
+        musicnote._tk_call_sync = lambda func: (func(), pasted.append(musicnote.root.clipboard_get()))
+        musicnote.apply_delay_tool(self.settings)
+        self.assertEqual(pasted, ["0.50", "1.00"])
+        first = self.inputs()[:8]
+        self.assertEqual(first, [("key", "6"), ("key", "6"), ("key", "6"), ("click", (150, 150)),
+                                 ("down", "shift"), ("click", (250, 150)), ("up", "shift"),
+                                 ("click", (900, 900))])
+
+
+ORIGINAL_SLEEP = musicnote._interruptible_sleep
+
+if __name__ == "__main__":
+    unittest.main()
