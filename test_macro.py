@@ -1,4 +1,4 @@
-"""Kolejność wejścia makra z podstawioną myszą, klawiaturą i zegarem (nic nie trafia do systemu)."""
+"""Makro z podstawioną myszą, klawiaturą i zegarem (nic nie trafia do systemu ani do %APPDATA%)."""
 import os
 import sys
 import tempfile
@@ -8,20 +8,25 @@ import unittest
 import pynbs
 
 events = []  # ("click", (x, y)) / ("down", key) / ("up", key) / ("key", key) / ("hold", s)
+hooks = {"press": set(), "release": set()}
 
 fake_keyboard = types.SimpleNamespace(
     press=lambda key: events.append(("down", key)),
     release=lambda key: events.append(("up", key)),
     press_and_release=lambda key: events.append(("key", key)),
-    on_press_key=lambda *a: None,
-    is_pressed=lambda key: False,
+    on_press_key=lambda key, handler: hooks["press"].add(key),
+    on_release_key=lambda key, handler: hooks["release"].add(key),
     unhook_all=lambda: None,
 )
-sys.modules["keyboard"] = fake_keyboard  # przed importem, żeby nie rejestrować globalnych F6/F7
+sys.modules["keyboard"] = fake_keyboard  # przed importem, żeby nie rejestrować globalnych klawiszy
+os.environ["MUSICNOTE_DATA"] = tempfile.mkdtemp()
 
+import checkpoint  # noqa: E402
 import musicnote  # noqa: E402
 
 FRAME = 1 / 30
+CELLS = [(150, 150), (250, 150), (350, 150)]
+ROBLOX = (7, "Roblox")
 
 
 class FakeClock:
@@ -37,18 +42,37 @@ class FakeClock:
     perf_counter = time
 
 
+class Now:
+    """Stand-in for threading.Thread: the worker runs right away, in the test thread."""
+
+    def __init__(self, target, daemon):
+        self.start = target
+
+
 class MacroTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         musicnote.root.withdraw()
         # 2 t/s: tick 0 i 1 -> dwa delaye po 0,5 s, tick 3 -> 1,0 s
         song = pynbs.new_file(tempo=2.0)
-        song.notes = [pynbs.Note(tick=0, layer=0, instrument=0, key=33), pynbs.Note(tick=0, layer=1, instrument=0, key=40),
-                      pynbs.Note(tick=1, layer=0, instrument=0, key=33), pynbs.Note(tick=3, layer=0, instrument=0, key=33)]
+        song.notes = [pynbs.Note(tick=0, layer=0, instrument=0, key=33),
+                      pynbs.Note(tick=0, layer=1, instrument=0, key=40),
+                      pynbs.Note(tick=1, layer=0, instrument=0, key=33),
+                      pynbs.Note(tick=3, layer=0, instrument=0, key=33)]
         cls.path = os.path.join(tempfile.mkdtemp(), "t.nbs")
         song.save(cls.path)
 
     def setUp(self):
+        musicnote.root.update()  # callbacks left by the previous test run now, not in this one
+        musicnote.STATE_PATH = os.path.join(tempfile.mkdtemp(), "state.json")
+        musicnote.saved = checkpoint.default_state()
+        musicnote.clear_points()
+        musicnote.target = None
+        musicnote.is_running = False
+        musicnote.dirty_ack = None
+        musicnote.job_var.set("build")
+        musicnote.stop_event.clear()
+        musicnote.pause_event.clear()
         musicnote.filedialog = types.SimpleNamespace(askopenfilename=lambda **k: self.path)
         musicnote.load_nbs()
         musicnote.delay_grid.update(top_left=(100, 100), top_right=(400, 100),
@@ -61,24 +85,24 @@ class MacroTest(unittest.TestCase):
 
         self.cursor = None
         self.pressed_at = None
+        self.window = ROBLOX
+        self.bounds = (0, 0, 800, 600)
         self.clock = FakeClock()
         musicnote.time = self.clock
         musicnote.to_absolute_coords = lambda x, y: (round(x), round(y))
         musicnote._send_input_mouse = self.mouse
         musicnote._tk_call_sync = lambda func: func()
-        musicnote.current_tool = None
-        musicnote.stop_event.clear()
-        musicnote.pause_event.clear()
-        musicnote.PROGRESS_PATH = os.path.join(tempfile.mkdtemp(), "progress.json")
-        self.window = (7, "Roblox")
         musicnote.foreground_window = lambda: self.window
-        musicnote.client_bounds = lambda hwnd: (0, 0, 800, 600)
+        musicnote.client_bounds = lambda hwnd: self.bounds
         musicnote.get_cursor_pos = lambda: self.cursor or (500, 500)
-        musicnote.COUNTDOWN_S = 0
+        musicnote.current_tool = None
         musicnote.guard = musicnote.make_guard(7)
         self.settings = musicnote._start_settings()
+        musicnote.root.update()
+        musicnote.output_text.delete("1.0", "end")
         events.clear()
 
+    # ---- helpers ----
     def mouse(self, x, y, flags):
         if flags & musicnote.MOUSEEVENTF_MOVE:
             self.cursor = (x, y)
@@ -91,17 +115,49 @@ class MacroTest(unittest.TestCase):
     def inputs(self):
         return [e for e in events if e[0] != "hold"]
 
-    def test_four_corners_give_one_position_per_delay(self):
-        self.assertEqual([(round(x), round(y)) for x, y in musicnote.tick_positions],
-                         [(150, 150), (250, 150), (350, 150)])
+    def clicks(self):
+        return [e[1] for e in events if e[0] == "click"]
 
-    def test_build_selects_with_ctrl_then_clicks_the_note(self):
+    def output(self):
+        musicnote.root.update()
+        return musicnote.output_text.get("1.0", "end")
+
+    def stop_after_clicks(self, count, action):
+        original = self.mouse
+
+        def mouse(x, y, flags):
+            original(x, y, flags)
+            if flags == musicnote.MOUSEEVENTF_LEFTUP and len(self.clicks()) == count:
+                action()
+        musicnote._send_input_mouse = mouse
+
+    def press_f6(self):
+        real = musicnote.threading.Thread
+        musicnote.threading.Thread = Now
+        try:
+            musicnote.toggle_run(self.window)
+            musicnote.root.update()
+        finally:
+            musicnote.threading.Thread = real
+
+    def build_progress(self):
+        state, problem = checkpoint.load_state(musicnote.STATE_PATH)
+        self.assertIsNone(problem)
+        entry = state["progress"].get("build")
+        return entry and (entry["done"], entry["dirty"])
+
+    # ---- build and Tool 6 ----
+    def test_four_corners_give_one_position_per_delay(self):
+        self.assertEqual([(round(x), round(y)) for x, y in musicnote.tick_positions], CELLS)
+
+    def test_build_selects_with_ctrl_clicks_the_note_and_puts_the_tool_away(self):
         musicnote.play_song_thread(self.settings)
-        c0, c1, c2 = (150, 150), (250, 150), (350, 150)
+        c0, c1, c2 = CELLS
         self.assertEqual(self.inputs(), [
             ("key", "4"),
             ("click", c0), ("down", "ctrl"), ("click", c1), ("click", c2), ("up", "ctrl"), ("click", (10, 500)),
             ("click", c0), ("click", (20, 500)),
+            ("key", "4"),
         ])
 
     def test_every_click_is_held_for_a_full_frame(self):
@@ -116,59 +172,163 @@ class MacroTest(unittest.TestCase):
         waits = []
         musicnote.guard.wait = lambda s: waits.append(s) if s >= 1.0 else None
         musicnote.play_song_thread(self.settings)
-        self.assertAlmostEqual(waits[0], 1.0 + 3 * 0.1)             # 3 delaye, 0 połączeń
-        self.assertAlmostEqual(waits[1], 1.0 + 1 * 0.1 + 3 * 0.01)  # 1 delay, 3 połączenia
+        self.assertAlmostEqual(waits[0], 1.0 + 3 * 0.1)
+        self.assertAlmostEqual(waits[1], 1.0 + 1 * 0.1 + 3 * 0.01)
 
     def test_delay_tool_selects_each_group_with_shift_and_pastes_its_value(self):
         pasted = []
         musicnote._tk_call_sync = lambda func: (func(), pasted.append(musicnote.root.clipboard_get()))
         musicnote.apply_delay_tool(self.settings)
         self.assertEqual(pasted, ["0.50", "1.00"])
-        first = self.inputs()[:8]
-        self.assertEqual(first, [("key", "6"), ("key", "6"), ("key", "6"), ("click", (150, 150)),
-                                 ("down", "shift"), ("click", (250, 150)), ("up", "shift"),
-                                 ("click", (900, 900))])
+        self.assertEqual(self.inputs()[:8], [("key", "6"), ("key", "6"), ("key", "6"), ("click", CELLS[0]),
+                                             ("down", "shift"), ("click", CELLS[1]), ("up", "shift"),
+                                             ("click", (900, 900))])
 
-    def stop_after_clicks(self, count, action):
-        """Run action() once the count-th click has happened."""
-        original = self.mouse
-
-        def mouse(x, y, flags):
-            original(x, y, flags)
-            if flags == musicnote.MOUSEEVENTF_LEFTUP and sum(e[0] == "click" for e in events) == count:
-                action()
-        musicnote._send_input_mouse = mouse
-
+    # ---- stopping ----
     def test_f7_during_selection_stops_without_another_click_and_releases_ctrl(self):
         self.stop_after_clicks(2, musicnote._on_f7)
         with self.assertRaises(musicnote.Interrupted):
             musicnote.play_song_thread(self.settings)
-        self.assertEqual(sum(e[0] == "click" for e in events), 2)
+        self.assertEqual(len(self.clicks()), 2)
         self.assertEqual(events[-1], ("up", "ctrl"))
+        self.assertEqual(self.build_progress(), (0, True))
 
     def test_f7_handler_never_releases_keys_under_the_running_click(self):
-        # releasing Ctrl from the hotkey thread could turn the next click into a plain, connecting click
         musicnote._on_f7()
         self.assertEqual(events, [])
+
+    def test_stop_right_after_the_note_click_counts_the_batch_as_done(self):
+        self.stop_after_clicks(4, musicnote._on_f7)
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(self.build_progress(), (1, False))
 
     def test_focus_loss_stops_the_run(self):
         self.stop_after_clicks(1, lambda: setattr(self, "window", (9, "Discord")))
         with self.assertRaisesRegex(musicnote.Interrupted, "focus"):
             musicnote.play_song_thread(self.settings)
-        self.assertEqual(sum(e[0] == "click" for e in events), 1)
+        self.assertEqual(len(self.clicks()), 1)
 
-    def test_run_does_not_click_anything_before_the_job(self):
-        seen = []
-        musicnote._run_job("Test", lambda: seen.extend(events))
-        self.assertEqual(seen, [])
+    def test_shift_lock_stops_before_the_click(self):
+        original = self.mouse
 
-    def test_run_does_not_start_unless_roblox_is_in_front(self):
+        def locked(x, y, flags):
+            original(x, y, flags)
+            self.cursor = (400, 300)
+        musicnote._send_input_mouse = locked
+        with self.assertRaisesRegex(musicnote.Interrupted, "Shift Lock"):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(self.clicks(), [])
+
+    # ---- F5-F8 ----
+    def test_hotkeys_are_registered_like_the_painter(self):
+        self.assertEqual(hooks["release"], {"f5", "f6", "f8"})  # no auto-repeat while held
+        self.assertEqual(hooks["press"], {"f7"})                # stop reacts at once
+
+    def test_f6_outside_roblox_does_nothing(self):
         self.window = (9, "Discord")
-        ran = []
-        musicnote._run_job("Test", lambda: ran.append(1))
-        self.assertEqual(ran, [])
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("Roblox", self.output())
 
+    def test_f6_builds_then_next_f6_sets_the_delays(self):
+        self.press_f6()
+        self.assertIn("Build done", self.output())
+        self.assertEqual(musicnote.job_var.get(), "delays")
+        self.press_f6()
+        self.assertIn("applied 1.00 to 1 delays", self.output())
+        self.assertNotIn("Error", self.output())
+        self.assertFalse(musicnote.is_running)
 
+    def test_f6_while_running_pauses_after_the_current_batch_and_resumes_there(self):
+        self.stop_after_clicks(1, lambda: musicnote.toggle_run(self.window))
+        self.press_f6()
+        self.assertEqual(len(self.clicks()), 4)
+        self.assertEqual(self.inputs()[-1], ("key", "4"))  # tool put away, so F6 can equip it again
+        self.assertEqual(self.build_progress(), (1, False))
+        self.assertEqual(musicnote.next_batch_var.get(), 2)
+        events.clear()
+        musicnote._send_input_mouse = self.mouse
+        self.press_f6()
+        self.assertEqual(self.inputs(), [("key", "4"), ("click", CELLS[0]), ("click", (20, 500)), ("key", "4")])
+
+    def test_cut_off_batch_needs_a_second_f6(self):
+        self.stop_after_clicks(2, musicnote._on_f7)
+        self.press_f6()
+        events.clear()
+        musicnote._send_input_mouse = self.mouse
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("selection", self.output())
+        self.press_f6()
+        self.assertEqual(len(self.clicks()), 6)
+
+    def test_finished_song_is_not_built_again_by_accident(self):
+        self.press_f6()
+        musicnote.job_var.set("build")
+        events.clear()
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("already built", self.output())
+
+    def test_missing_points_block_the_start(self):
+        musicnote.note_positions["C#7"] = []
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("C#7", self.output())
+
+    def test_f5_walks_through_the_missing_points(self):
+        musicnote.clear_points()
+        for position in [(100, 100), (400, 100), (400, 200), (100, 200), (10, 500), (20, 500), (900, 900)]:
+            musicnote.capture_point(position, ROBLOX)
+        self.assertEqual([musicnote.delay_grid[c] for c in musicnote.CORNERS],
+                         [(100, 100), (400, 100), (400, 200), (100, 200)])
+        self.assertEqual(musicnote.note_positions["F#0"], [(10, 500)])
+        self.assertEqual(musicnote.note_positions["C#7"], [(20, 500)])
+        self.assertEqual(musicnote.delay_tool_pos, (900, 900))
+        self.assertIsNone(musicnote.next_missing())
+
+    def test_clicking_a_set_point_lets_f5_set_it_again(self):
+        musicnote.set_target(("note", "F#0"))
+        musicnote.capture_point((33, 44), ROBLOX)
+        self.assertEqual(musicnote.note_positions["F#0"], [(33, 44)])
+        self.assertIsNone(musicnote.target)
+
+    # ---- saved like the painter ----
+    def test_points_song_and_progress_come_back_after_a_restart(self):
+        self.press_f6()
+        musicnote.expected_fps_var.set(60)
+        musicnote.save_all()
+        musicnote.clear_points()
+        musicnote.expected_fps_var.set(30)
+        musicnote.columns_override = None
+        musicnote.chain = []
+        musicnote.restore_state()
+        musicnote.root.update()
+        self.assertEqual(musicnote.delay_grid["bottom_left"], (100, 200))
+        self.assertEqual(musicnote.note_positions["C#7"], [(20, 500)])
+        self.assertEqual(musicnote.delay_tool_pos, (900, 900))
+        self.assertEqual(musicnote.columns_override, 3)
+        self.assertEqual(musicnote.expected_fps_var.get(), 60)
+        self.assertEqual(len(musicnote.chain), 3)
+        self.assertEqual(musicnote.next_batch_var.get(), 3)  # both batches already built
+        musicnote.expected_fps_var.set(30)
+
+    def test_moved_roblox_window_shifts_the_points(self):
+        musicnote.saved["window_bounds"] = [0, 0, 800, 600]
+        self.bounds = (10, 20, 810, 620)
+        self.press_f6()
+        self.assertEqual(self.clicks()[0], (160, 170))
+        self.assertEqual(musicnote.note_positions["F#0"], [(20, 520)])
+
+    def test_resized_roblox_window_blocks_the_start(self):
+        musicnote.saved["window_bounds"] = [0, 0, 800, 600]
+        self.bounds = (0, 0, 1024, 768)
+        self.press_f6()
+        self.assertEqual(events, [])
+        self.assertIn("size", self.output())
+
+    # ---- log ----
     def read_log(self, run):
         path = os.path.join(tempfile.mkdtemp(), "musicnote.log")
         musicnote.LOG_PATH = path
@@ -198,93 +358,10 @@ class MacroTest(unittest.TestCase):
     def test_find_heard_time_prints_the_batches(self):
         musicnote.heard_var.set("0.5")
         musicnote.find_heard_time()
-        text = musicnote.output_text.get("1.0", "end")
+        text = self.output()
         self.assertIn("cell 0 (tick 0)", text)
         self.assertIn("batch 1: F#0", text)
         self.assertIn("batch 2: C#7", text)
-
-
-    def saved_build(self):
-        import progress
-        batches = musicnote.timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
-        state = progress.saved(musicnote.PROGRESS_PATH, "build", progress.fingerprint(batches))
-        return state and (state["done"], state["dirty"])
-
-    def test_finished_build_is_saved(self):
-        musicnote.play_song_thread(self.settings)
-        self.assertEqual(self.saved_build(), (2, False))
-
-    def test_stop_during_selection_is_saved_as_dirty(self):
-        self.stop_after_clicks(2, musicnote._on_f7)
-        with self.assertRaises(musicnote.Interrupted):
-            musicnote.play_song_thread(self.settings)
-        self.assertEqual(self.saved_build(), (0, True))
-
-    def test_stop_right_after_the_note_click_counts_the_batch_as_done(self):
-        self.stop_after_clicks(4, musicnote._on_f7)  # 3 delays + the note
-        with self.assertRaises(musicnote.Interrupted):
-            musicnote.play_song_thread(self.settings)
-        self.assertEqual(self.saved_build(), (1, False))
-
-    def test_resume_starts_at_the_chosen_batch(self):
-        musicnote.play_song_thread(self.settings, start=2)
-        self.assertEqual(self.inputs(), [("key", "4"), ("click", (150, 150)), ("click", (20, 500))])
-
-    def test_f8_pauses_after_the_current_batch(self):
-        self.stop_after_clicks(1, musicnote._on_f8)
-        musicnote.play_song_thread(self.settings)
-        self.assertEqual(sum(e[0] == "click" for e in events), 4)
-        self.assertEqual(self.saved_build(), (1, False))
-
-    def test_delay_tool_resumes_at_the_chosen_group(self):
-        pasted = []
-        musicnote._tk_call_sync = lambda func: (func(), pasted.append(musicnote.root.clipboard_get()))
-        musicnote.apply_delay_tool(self.settings, start=2)
-        self.assertEqual(pasted, ["1.00"])
-
-    def test_asks_where_to_start_only_when_this_plan_was_started_before(self):
-        asked = []
-        musicnote._ask_start = lambda *args: asked.append(args) or 2
-        batches = musicnote.timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
-        self.assertEqual(musicnote.choose_start("build", batches, len(batches)), 1)
-        self.assertEqual(asked, [])
-        self.stop_after_clicks(4, musicnote._on_f7)
-        with self.assertRaises(musicnote.Interrupted):
-            musicnote.play_song_thread(self.settings)
-        self.assertEqual(musicnote.choose_start("build", batches, len(batches)), 2)
-        self.assertEqual(asked, [("build", 1, 2, False)])
-
-
-    def test_shift_lock_stops_before_the_click(self):
-        original = self.mouse
-
-        def locked(x, y, flags):  # Shift Lock keeps the cursor in the middle of the screen
-            original(x, y, flags)
-            self.cursor = (400, 300)
-        musicnote._send_input_mouse = locked
-        with self.assertRaisesRegex(musicnote.Interrupted, "Shift Lock"):
-            musicnote.play_song_thread(self.settings)
-        self.assertEqual([e for e in events if e[0] == "click"], [])
-
-
-    def test_both_buttons_run_from_click_to_the_last_input(self):
-        class Now:  # the worker thread runs right away, in the test thread
-            def __init__(self, target, daemon):
-                self.start = target
-        real_thread, musicnote.threading.Thread = musicnote.threading.Thread, Now
-        try:
-            musicnote.minimize_on_play_var.set(False)
-            musicnote.output_text.delete("1.0", "end")
-            musicnote.play_song()
-            musicnote.run_set_delays()
-            musicnote.root.update()
-        finally:
-            musicnote.threading.Thread = real_thread
-        text = musicnote.output_text.get("1.0", "end")
-        self.assertIn("Build done", text)
-        self.assertIn("applied 1.00 to 1 delays", text)
-        self.assertNotIn("Error", text)
-        self.assertFalse(musicnote.is_building or musicnote.is_setting_delays)
 
 
 if __name__ == "__main__":

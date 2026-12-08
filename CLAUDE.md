@@ -16,7 +16,7 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 
 ## Fakty o grze
 - Kamera płasko nad siatką delayów; cała siatka i nuty widoczne bez ruszania kamery.
-  Overlay: 4 rogi, homografia daje kropkę w każdej komórce. Nuty łapane F6.
+  Overlay: 4 rogi, homografia daje kropkę w każdej komórce. Punkty łapane F5.
 - Delaye i łańcuch stawia użytkownik ręcznie, rzędami od lewej do prawej, wszystkie połączone.
 - Liczy się tylko wysokość nuty (klucze 33–57); instrumenty i nuty spoza zakresu pomijamy.
 - Narzędzie 4:
@@ -68,9 +68,14 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 
 ## Stan (2026-12-08)
 Kroki 0-6 zrobione na gałęzi, NIE testowane w grze. Pliki: musicnote.py (GUI i wejście), timing.py,
-guards.py, progress.py + test_*.py. F7 = stop od razu, F8 = pauza po partii. Narzędzie w grze ma nie
-być w ręce przy starcie. Zostały: 7 (powtórzenia, po testach w grze) i 8 (opcje).
-
+guards.py, checkpoint.py + test_*.py.
+Klawisze jak w malarzu: F5 łapie punkt (rogi, nuty, Delay Timer UI; przycisk wybiera, który),
+F6 start (tylko gdy Roblox z przodu) / pauza po partii, F7 stop od razu, F8 siatka.
+Stan (punkty, siatka, piosenka, ustawienia, postęp, rozmiar okna) i log: %APPDATA%\BABFT Music Macro
+(zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).
+Przesunięte okno Roblox przesuwa punkty, zmieniony rozmiar blokuje start.
+Narzędzie w grze ma nie być w ręce przy F6; po pauzie i końcu makro samo je chowa.
+Zostały: 7 (powtórzenia, po testach w grze) i 8 (opcje).
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
 1. timing.py (bez windll/keyboard): plan partii z NBS, czasy delayów (zaokrąglanie od początku, limity),

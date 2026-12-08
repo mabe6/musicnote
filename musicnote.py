@@ -1,13 +1,13 @@
 """Makro NBS do Build A Boat For Treasure: łączy bloki nut z delayami (narzędzie 4)
 i ustawia czasy delayów (narzędzie 6). Logika czasów i siatki jest w timing.py.
+F5 łapie punkt, F6 start / pauza, F7 stop, F8 siatka.
 """
 import pynbs
 import logging
 import os
-import sys
 from logging.handlers import RotatingFileHandler
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, simpledialog
+from tkinter import filedialog, messagebox, scrolledtext
 import ctypes
 from ctypes import wintypes
 import threading
@@ -15,7 +15,7 @@ import keyboard
 import math
 import time
 
-import progress
+import checkpoint
 import timing
 from guards import Guard, Interrupted
 # ---------------- Windows constants ----------------
@@ -39,15 +39,16 @@ NOTE_NAMES = timing.NOTE_NAMES
 note_positions = {note: [] for note in NOTE_NAMES}   # captured positions per note name
 required_counts = {note: 0 for note in NOTE_NAMES}
 
-# Delay grid: outer corners of the whole delay grid, captured with F6 (TL, TR, BR, BL order)
-CORNERS = ("top_left", "top_right", "bottom_right", "bottom_left")
+# Delay grid: outer corners of the whole delay grid, captured with F5 (TL, TR, BR, BL order)
+CORNERS = checkpoint.CORNERS
 delay_grid = {corner: None for corner in CORNERS}
 
 # Delay cells in grid order (timing.Cell: value_cs, tick; tick None = filler for a gap > 10 s)
 chain = []
 
-is_building = False  # True while a Make Song run (countdown + play_song_thread) is active
-is_setting_delays = False  # True while a Set Delays run (countdown + apply_delay_tool) is active
+is_running = False  # True while a Make Song / Set Delays run is active
+target = None       # ("corner"|"note"|"ui", name) picked by a button for the next F5
+dirty_ack = None    # cut-off batch the user was already warned about
 
 # Delay tool support (the in-game Tool 6 / Delay Timer UI)
 # - delay_tool_pos: screen position of the in-game Delay Timer UI (input/apply)
@@ -62,24 +63,12 @@ KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Ente
 frame_s = 1 / 30
 nudge_px = 2.4
 
-COUNTDOWN_S = 5       # time to switch to Roblox before a run starts
 stop_event = threading.Event()  # F7: stop now
-pause_event = threading.Event()  # F8: stop after the current batch / delay group
+pause_event = threading.Event()  # F6: stop after the current batch / delay group
 guard = None          # Guard of the running job: every wait and click goes through it
 
 # Active hotbar tool (1-9). Tracked so equip_tool() only presses a key when the tool actually changes.
 current_tool = None
-
-# Armed note (single): name of the note currently armed, or None
-armed_note = None
-
-# Lock to protect armed_note and note_positions changes
-armed_lock = threading.Lock()
-
-# Flag used to indicate we're currently waiting for a grid corner (so armed handler ignores F6)
-# Shared by capture_grid_corner() AND capture_delay_tool_pos() so only one
-# F6 capture request can be "in flight" at any given time.
-capturing_grid_corner = False
 
 # Overlay-related globals
 overlay_window = None
@@ -97,10 +86,13 @@ overlay_dirty = True
 # Keep last-drawn params to avoid redrawing unchanged overlay
 _last_drawn_params = None
 
-# ---------------- Optional log file ----------------
-APP_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
-LOG_PATH = os.path.join(APP_DIR, "musicnote.log")
-PROGRESS_PATH = os.path.join(APP_DIR, "progress.json")
+# ---------------- Saved state and optional log file (as the painter: under %APPDATA%) ----------------
+DATA_DIR = os.environ.get("MUSICNOTE_DATA") or os.path.join(
+    os.environ.get("APPDATA") or os.path.expanduser("~"), "BABFT Music Macro")
+STATE_PATH = os.path.join(DATA_DIR, "state.json")
+LOG_PATH = os.path.join(DATA_DIR, "musicnote.log")
+saved = checkpoint.default_state()
+state_lock = threading.Lock()  # the worker saves progress while the Tk thread saves the rest
 log = logging.getLogger("musicnote")
 log.setLevel(logging.INFO)
 log.propagate = False
@@ -115,6 +107,7 @@ def set_file_logging(enabled):
         _log_handler.close()
         _log_handler = None
     if enabled:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         _log_handler = RotatingFileHandler(LOG_PATH, maxBytes=5 * 1024 * 1024, backupCount=2,
                                            encoding="utf-8")
         _log_handler.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d | %(message)s",
@@ -136,8 +129,8 @@ def _warn_if_run_active(action_desc):
     points). Returns True (and logs a message) if a run is active, so the
     caller can bail out without making the change.
     """
-    if is_building or is_setting_delays:
-        output_text.insert(tk.END, f"Can't {action_desc} while Make Song / Set Delays is running. Wait for it to finish (or press F7) first.\n")
+    if is_running:
+        output_text.insert(tk.END, f"Can't {action_desc} while a run is going. Wait for it to finish (or press F7) first.\n")
         output_text.see(tk.END)
         return True
     return False
@@ -268,21 +261,7 @@ def compute_required_counts():
                 req[name] = c
     required_counts = req
 
-    # Pushed through root.after() rather than configured directly, since this
-    # function is also called from play_song_thread() on a background thread.
-    def _update_buttons():
-        try:
-            for note, btn in note_buttons.items():
-                have = len(note_positions.get(note, []))
-                need = required_counts.get(note, 0)
-                if need > 0:
-                    btn.config(text=f"{note}: {have}/{need}")
-                else:
-                    btn.config(text=f"{note}: {have}")
-        except Exception:
-            pass
-
-    root.after(0, _update_buttons)
+    refresh_labels()
 
 # ---------------- Mapping / caching (NEW) ----------------
 def update_mapping():
@@ -309,8 +288,7 @@ def update_mapping():
     try:
         positions = timing.grid_points(quad, cols, rows, count)
     except ValueError as e:
-        # may run on the F6 capture thread, so the message goes through root.after
-        root.after(0, lambda m=str(e): (output_text.insert(tk.END, f"Grid: {m}\n"), output_text.see(tk.END)))
+        _log(f"Grid: {e}\n")
         return
 
     last_overlay_mapping = {
@@ -328,14 +306,14 @@ def update_mapping():
 
 # ---------------- NBS loader ----------------
 def load_nbs():
-    global chain, song_name
-
     if _warn_if_run_active("load a new song"):
         return
-
     file_path = filedialog.askopenfilename(filetypes=[("NBS files", "*.nbs")])
-    if not file_path:
-        return
+    if file_path:
+        load_song(file_path)
+
+def load_song(file_path):
+    global chain, song_name
 
     try:
         song = pynbs.read(file_path)
@@ -383,181 +361,203 @@ def load_nbs():
 
     update_mapping()
     root.after(0, update_or_create_overlay)
+    saved["song_path"] = file_path
+    refresh_next()
+    save_all()
 
-# ---------------- Capture handlers ----------------
-def capture_note_position(note):
-    """
-    Toggle armed state for a note.
-    - If note was not armed: arm it (disarm any previous), update label to 'Armed ...'
-    - If note was armed: disarm it and update label back to have/need
-    Press F6 to capture while the note is armed.
-    """
-    global armed_note
-    prev = None
-    with armed_lock:
-        if armed_note == note:
-            # disarm
-            armed_note = None
-            prev = None
-        else:
-            prev = armed_note
-            armed_note = note
+# ---------------- Capture (F5) ----------------
+def next_missing():
+    for corner in CORNERS:
+        if delay_grid[corner] is None:
+            return ("corner", corner)
+    for note in NOTE_NAMES:
+        if len(note_positions[note]) < required_counts[note]:
+            return ("note", note)
+    return ("ui", None) if delay_tool_pos is None else None
 
-    # update UI for previous (disarm) and current (armed or normal)
-    def _update_labels():
-        # previous note (if exists) -> set normal label
-        if prev and prev in note_buttons:
-            have_prev = len(note_positions.get(prev, []))
-            need_prev = required_counts.get(prev, 0)
-            if need_prev > 0:
-                note_buttons[prev].config(text=f"{prev}: {have_prev}/{need_prev}")
-            else:
-                note_buttons[prev].config(text=f"{prev}: {have_prev}")
+def describe(what):
+    kind, name = what
+    if kind == "corner":
+        return f"{name.replace('_', ' ').title()} corner"
+    if kind == "note":
+        have, need = len(note_positions[name]), max(1, required_counts[name])
+        return f"note {name} ({have + 1}/{need})"
+    return "Delay Timer UI"
 
-        # current note
-        have = len(note_positions.get(note, []))
-        need = required_counts.get(note, 0)
-        # If we just armed it:
-        with armed_lock:
-            is_armed = (armed_note == note)
-        if is_armed:
-            if need > 0:
-                note_buttons[note].config(text=f"{note}: Armed {have}/{need}")
-            else:
-                note_buttons[note].config(text=f"{note}: Armed {have}")
-            output_text.insert(tk.END, f"{note} armed. Press F6 to capture positions; click note to cancel.\n")
-        else:
-            if need > 0:
-                note_buttons[note].config(text=f"{note}: {have}/{need}")
-            else:
-                note_buttons[note].config(text=f"{note}: {have}")
-            output_text.insert(tk.END, f"{note} disarmed.\n")
+def set_target(what):
+    """A point button: the next F5 sets this point (click again to cancel)."""
+    global target
+    if _warn_if_run_active("recapture a point"):
+        return
+    if target == what:
+        target = None
+    else:
+        target = what
+        kind, name = what
+        if kind == "note" and len(note_positions[name]) >= max(1, required_counts[name]):
+            note_positions[name] = []  # a complete note is captured again from the start
+            save_all()
+        _log(f"Point at the {describe(what)} in Roblox and press F5.\n")
+    refresh_labels()
 
-    root.after(0, _update_labels)
+def follow_window(hwnd):
+    """Keep the points on the game when the Roblox window moved; ValueError when it was resized."""
+    global delay_tool_pos
+    bounds = list(client_bounds(hwnd))
+    shift = checkpoint.moved(saved["window_bounds"], bounds)
+    saved["window_bounds"] = bounds
+    if not shift:
+        return
+    dx, dy = shift
 
+    def shifted(point):
+        return point and (point[0] + dx, point[1] + dy)
 
-def _wait_for_f6(timeout=20.0):
-    """Poll for an F6 press with a timeout so a forgotten capture can't stay
-    stuck forever. Returns True if F6 was pressed, False on timeout.
-    Waits for key release too, so a held key doesn't fire twice.
-    """
-    start = time.time()
-    while time.time() - start < timeout:
+    for corner in CORNERS:
+        delay_grid[corner] = shifted(delay_grid[corner])
+    for note, points in note_positions.items():
+        note_positions[note] = [shifted(point) for point in points]
+    delay_tool_pos = shifted(delay_tool_pos)
+    _log(f"The Roblox window moved: points shifted by {dx:+d}, {dy:+d} px.\n")
+    update_mapping()
+    _refresh_overlay_for_grid_change()
+    save_all()
+    refresh_labels()
+
+def capture_point(position, window):
+    """F5: save the cursor position as the picked point, or as the next missing one."""
+    global target, delay_tool_pos
+    if _warn_if_run_active("capture a point"):
+        return
+    what = target or next_missing()
+    if what is None:
+        _log("All points are set. Click a button to set one again.\n")
+        return
+    hwnd, title = window
+    if "roblox" in title.lower():
         try:
-            if keyboard.is_pressed("f6"):
-                while keyboard.is_pressed("f6"):
-                    time.sleep(0.01)
-                return True
-        except Exception:
-            pass
-        time.sleep(0.02)
-    return False
-
-
-def capture_grid_corner(corner):
-    global capturing_grid_corner
-
-    if _warn_if_run_active("recapture a grid corner"):
-        return
-
-    # Don't allow multiple simultaneous F6 waits.
-    # NOTE: the flag is set synchronously here, in the calling (main) thread,
-    # BEFORE the background thread is started. This closes a race condition
-    # where clicking two corner buttons back-to-back (before the spawned
-    # thread had a chance to run its first line) could pass this check twice
-    # and start two overlapping F6 waits -- which then both captured the
-    # same F6 press and silently wrote the same point into both corners.
-    if capturing_grid_corner:
-        output_text.insert(tk.END, "Already waiting for F6 to capture a grid corner.\n")
-        output_text.see(tk.END)
-        return
-    capturing_grid_corner = True
-    btn = corner_buttons[corner]
-    btn.config(text=f"{corner.replace('_',' ').title()}: Waiting...")
-
-    def wait_f6():
-        global capturing_grid_corner
-        try:
-            got = _wait_for_f6(timeout=20.0)
-            if not got:
-                root.after(0, lambda: btn.config(text=f"{corner.replace('_',' ').title()}: Timed out"))
-                root.after(0, lambda: output_text.insert(tk.END, f"{corner} capture timed out after 20s — click the button to try again.\n"))
-                return
-            x, y = get_cursor_pos()
-            delay_grid[corner] = (x, y)
-            root.after(
-                0,
-                lambda: btn.config(
-                    text=f"{corner.replace('_',' ').title()}: ({x},{y})"
-                )
-            )
-            # Mapping changed -> recompute it, then fully RECREATE the overlay
-            # window (not just redraw its dots) so the window itself catches
-            # up to the new corner. update_overlay() alone only redraws dots
-            # inside the OLD window rect, which used to leave the visible
-            # grid drifted from the real corners until Hide/Show Grid was
-            # toggled to force a fresh create_overlay().
-            update_mapping()
-            root.after(0, _refresh_overlay_for_grid_change)
-        finally:
-            capturing_grid_corner = False
-    threading.Thread(target=wait_f6, daemon=True).start()
-
-def _f6_global_handler(evt):
-    global armed_note  # must be first line
-
-    if capturing_grid_corner:  # don't interfere if corner/delay-tool capture active
-        return
-
-    with armed_lock:
-        note = armed_note  # safe to read/write
-
-    if not note:
-        return
-
-    x, y = get_cursor_pos()
-    with armed_lock:
-        positions = note_positions.setdefault(note, [])
-        need = required_counts.get(note, 0)
-        have = len(positions)
-
-        if need > 0 and have >= need:
-            armed_note = None  # auto-disarm
-            root.after(0, lambda: note_buttons[note].config(text=f"{note}: {have}/{need}"))
-            root.after(0, lambda: output_text.insert(tk.END, f"Note {note} already has required captures ({have}). Auto-disarmed.\n"))
+            follow_window(hwnd)
+        except ValueError as e:
+            _log(f"Not captured: {e}\n")
             return
+    kind, name = what
+    label = describe(what)
+    position = (int(position[0]), int(position[1]))
+    if kind == "corner":
+        delay_grid[name] = position
+    elif kind == "note":
+        note_positions[name].append(position)
+    else:
+        delay_tool_pos = position
+    if kind != "note" or len(note_positions[name]) >= max(1, required_counts[name]):
+        target = None
+    _log(f"Captured {label} at {position}.\n")
+    if kind == "corner":
+        update_mapping()
+        _refresh_overlay_for_grid_change()
+    save_all()
+    refresh_labels()
 
-        positions.append((x, y))
-        have += 1
+def clear_points():
+    global delay_tool_pos, target
+    for corner in CORNERS:
+        delay_grid[corner] = None
+    for note in NOTE_NAMES:
+        note_positions[note] = []
+    delay_tool_pos = None
+    target = None
+    saved["window_bounds"] = None
 
-    # Update UI back in the main thread
-    def _ui_updates(x=x, y=y, note=note, have=have, need=need):
-        global armed_note  # Move this to the top of the function
-        
-        # If limit reached -> disarm and show normal label
-        if need > 0 and have >= need:
-            # Limit reached
-            try:
-                note_buttons[note].config(text=f"{note}: {have}/{need}")
-            except Exception:
-                pass
-            output_text.insert(tk.END, f"Captured {note} at ({x},{y}) — total {have}. Reached required captures; auto-disarmed.\n")
-            # Ensure armed state is reset
-            with armed_lock:
-                if armed_note == note:
-                    armed_note = None
-        else:
-            # Still armed (or no limit)
-            try:
-                if need > 0:
-                    note_buttons[note].config(text=f"{note}: Armed {have}/{need}")
-                else:
-                    note_buttons[note].config(text=f"{note}: Armed {have}")
-            except Exception:
-                pass
-            output_text.insert(tk.END, f"Captured {note} at ({x},{y}) - total {have}\n")
+def refresh_labels():
+    """Button texts and the "next F5" line."""
+    for note, btn in note_buttons.items():
+        have, need = len(note_positions[note]), required_counts[note]
+        btn.config(text=f"{note}: {have}/{need}" if need else f"{note}: {have}",
+                   relief="sunken" if target == ("note", note) else "raised")
+    points = [(("corner", c), corner_buttons[c], c.replace("_", " ").title(), delay_grid[c]) for c in CORNERS]
+    points.append((("ui", None), delay_tool_btn, "Delay Timer UI", delay_tool_pos))
+    for what, btn, title, point in points:
+        btn.config(text=f"{title}: ({point[0]},{point[1]})" if point else title,
+                   relief="sunken" if target == what else "raised")
+    what = target or next_missing()
+    hint_var.set("F5 capture · F6 start/pause · F7 stop · F8 grid    |    "
+                 + (f"next F5: {describe(what)}" if what else "all points set"))
 
-    root.after(0, _ui_updates)
+# ---------------- Saved state ----------------
+def _saved_vars():
+    return {"fps": expected_fps_var, "nudge_px": wiggle_amp_var, "base_s": wait_base_var,
+            "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
+            "tool6_open_s": delay_tool_wait_var, "value_wait_s": value_field_wait_var,
+            "dot_size": dot_size_var, "always_on_top": always_on_top_var, "log": log_enabled_var}
+
+def save_all():
+    """Write points, settings and progress to state.json (Tk thread)."""
+    settings = {}
+    for name, var in _saved_vars().items():
+        try:
+            settings[name] = var.get()
+        except tk.TclError:
+            pass  # half-typed number: keep the saved one
+    try:
+        with state_lock:
+            saved["corners"] = dict(delay_grid)
+            saved["notes"] = {note: list(p) for note, p in note_positions.items() if p}
+            saved["delay_ui"] = delay_tool_pos
+            saved["cols"], saved["rows"] = columns_override, rows_override
+            saved["settings"].update(settings)
+            checkpoint.save_state(STATE_PATH, saved)
+    except (OSError, ValueError) as e:
+        _log(f"Could not save: {e}\n")
+
+def record_progress(part, done, plan_id, dirty=False):
+    """Save how far a job got (worker thread). A failed write stops the run."""
+    with state_lock:
+        saved["progress"][part] = {"id": plan_id, "done": done, "dirty": dirty}
+        checkpoint.save_state(STATE_PATH, saved)
+    root.after(0, (next_batch_var if part == "build" else next_group_var).set, done + 1)
+
+def refresh_next():
+    """Show where each job continues, from the saved progress of this exact song."""
+    if not chain:
+        return
+    batches = timing.plan_batches(chain, notes_by_tick)
+    done = {}
+    for part, plan in (("build", batches), ("delays", chain)):
+        entry = saved["progress"].get(part)
+        done[part] = entry["done"] if entry and entry["id"] == checkpoint.fingerprint(plan) else 0
+    next_batch_var.set(done["build"] + 1)
+    groups = len(timing.tool6_groups(chain))
+    next_group_var.set(done["delays"] + 1 if done["delays"] < groups else 1)
+    job_var.set("delays" if done["build"] >= len(batches) else "build")
+
+def restore_state():
+    """Bring back what the last session saved (at startup)."""
+    global saved, delay_tool_pos, columns_override, rows_override
+    saved, problem = checkpoint.load_state(STATE_PATH)
+    bounds = saved["window_bounds"]
+    clear_points()
+    saved["window_bounds"] = bounds
+    for corner, point in saved["corners"].items():
+        delay_grid[corner] = point and tuple(point)
+    for note, points in saved["notes"].items():
+        if note in note_positions:
+            note_positions[note] = [tuple(p) for p in points]
+    delay_tool_pos = saved["delay_ui"] and tuple(saved["delay_ui"])
+    columns_override, rows_override = saved["cols"], saved["rows"]
+    for entry, value in ((cols_entry, columns_override), (rows_entry, rows_override)):
+        entry.delete(0, tk.END)
+        entry.insert(0, value or "")
+    for name, var in _saved_vars().items():
+        if name in saved["settings"]:
+            var.set(saved["settings"][name])
+    set_always_on_top()
+    if saved["song_path"]:
+        load_song(saved["song_path"])
+    update_mapping()
+    refresh_labels()
+    if problem:
+        _log(f"{problem}\nSaved points and progress could not be read. Building again on a "
+             "connected grid REMOVES connections.\n")
 
 # ---------------- Overlay ----------------
 def create_overlay(preview=False):
@@ -722,6 +722,7 @@ def set_columns_from_entry():
     # mapping changed
     update_mapping()
     update_or_create_overlay()
+    save_all()
 
 def set_rows_from_entry():
     global rows_override
@@ -740,6 +741,7 @@ def set_rows_from_entry():
             rows_override = None
     update_mapping()
     update_or_create_overlay()
+    save_all()
 
 def apply_grid_settings():
     set_columns_from_entry(); set_rows_from_entry()
@@ -751,12 +753,12 @@ def toggle_overlay():
     overlay_shown = not overlay_shown
     if overlay_shown:
         create_overlay(preview=False)
-        show_grid_btn.config(text="Hide Grid")
+        show_grid_btn.config(text="Hide Grid (F8)")
         try: overlay_status_var.set("Overlay: shown")
         except Exception: pass
     else:
         destroy_overlay()
-        show_grid_btn.config(text="Show Grid")
+        show_grid_btn.config(text="Show Grid (F8)")
         try: overlay_status_var.set("Overlay: hidden")
         except Exception: pass
 
@@ -850,12 +852,13 @@ def apply_delay_tool(settings, start=1):
     _log(f"Delay tool: {len(groups)} delay group(s) to apply.\n")
     log.info("set delays: song=%s delays=%d groups=%d settings=%s", song_name, len(chain), len(groups), settings)
 
-    plan_id = progress.fingerprint(chain)
+    plan_id = checkpoint.fingerprint(chain)
     for n, (value_cs, cells) in enumerate(groups, 1):
         if n < start:
             continue
         if pause_event.is_set():
-            _log(f"Paused before delay group {n}/{len(groups)}. Press Set Delays to resume.\n")
+            _press('6')  # put the tool away: the next F6 equips it again
+            _log(f"Paused before delay group {n}/{len(groups)}. Press F6 in Roblox to resume.\n")
             return
         started = time.perf_counter()
         # Press 6 twice to deselect the previous group and re-arm the tool
@@ -885,17 +888,20 @@ def apply_delay_tool(settings, start=1):
         _press('6')
         _press('6')
 
-        progress.update(PROGRESS_PATH, "delays", id=plan_id, done=n)
+        record_progress("delays", n, plan_id)
         _log(f"Delay tool: applied {value_str} to {len(cells)} delays.\n")
         log.info("group %d/%d value=%s delays=%d first_cell=%d total=%.2fs",
                  n, len(groups), value_str, len(cells), cells[0], time.perf_counter() - started)
+
+    _press('6')
+    _log("Delays set.\n")
 
 
 # ---------------- Play logic ----------------
 def play_song_thread(settings, start=1):
     """Runs the Make Song build, one batch (note, capture slot) at a time: click the batch's
     first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
-    Guarded / flagged by play_song(), which sets is_building and checked the note captures.
+    Started by toggle_run(), which checked the note captures.
     """
     global current_tool
 
@@ -905,18 +911,19 @@ def play_song_thread(settings, start=1):
     set_file_logging(settings["log"])
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     equip_tool(4)
-    plan_id = progress.fingerprint(batches)
+    plan_id = checkpoint.fingerprint(batches)
 
     for n, batch in enumerate(batches, 1):
         if n < start:
             continue
         if pause_event.is_set():
-            _log(f"Paused before batch {n}/{len(batches)}. Press Make Song to resume.\n")
+            _press('4')  # put the tool away: the next F6 equips it again
+            _log(f"Paused before batch {n}/{len(batches)}. Press F6 in Roblox to resume.\n")
             return
         started = time.perf_counter()
         _log(f"[{n}/{len(batches)}] {batch.note} #{batch.slot + 1}: {len(batch.cells)} delay(s), "
              f"{batch.connections_before} connection(s) already in the build\n")
-        progress.update(PROGRESS_PATH, "build", id=plan_id, done=n - 1, dirty=True)
+        record_progress("build", n - 1, plan_id, dirty=True)
         try:
             move_and_click_abs(*tick_positions[batch.cells[0]])
             if len(batch.cells) > 1:
@@ -926,7 +933,7 @@ def play_song_thread(settings, start=1):
             _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
                  "in game before clicking any delay with tool 4.\n")
             raise
-        progress.update(PROGRESS_PATH, "build", id=plan_id, done=n, dirty=False)  # the note is clicked
+        record_progress("build", n, plan_id)  # the note is clicked
         selected = time.perf_counter() - started
         wait_s = timing.wait_after_note(
             settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
@@ -936,30 +943,20 @@ def play_song_thread(settings, start=1):
                  batch.connections_before, times[batch.cells[0]], times[batch.cells[-1]], selected, wait_s)
         guard.wait(wait_s)
 
-    _log("Build done. Use 'Set Delays' to apply timing.\n")
+    _press('4')
+    root.after(0, job_var.set, "delays")
+    _log("Build done. F6 in Roblox now sets the delays.\n")
 
 
-def _run_job(label, job):
-    """Count down, make sure Roblox is in front, then run job() under a Guard (worker thread).
-    Nothing is clicked before job(): a stray click with tool 4 could connect or disconnect."""
+def _run_job(hwnd, job):
+    """Run job() under a Guard bound to the Roblox window (worker thread)."""
     global guard
-    for remaining in range(COUNTDOWN_S, 0, -1):
-        _log(f"{label} in {remaining}...  switch to Roblox, tool NOT in hand  (F7 cancels)\n")
-        if stop_event.wait(1.0):
-            break
-    if stop_event.is_set():
-        _log("Cancelled before start.\n")
-        return
-    hwnd, title = foreground_window()
-    if "roblox" not in title.lower():
-        _log("Not started: Roblox was not the active window after the countdown.\n")
-        return
     try:
         guard = make_guard(hwnd)
         job()
     except Interrupted as e:
         log.info("STOPPED: %s", e)
-        _log(f"STOPPED: {e}.\n")
+        _log(f"STOPPED: {e}.\nPut the tool away (nothing in hand) before the next F6.\n")
     except Exception as e:
         log.exception("run stopped by an error")
         _log(f"Error, run stopped: {e!r}\n")
@@ -1021,116 +1018,86 @@ def find_heard_time():
     output_text.see(tk.END)
 
 
-def _ask_start(part, done, total, dirty):
-    """Ask where to continue a plan that was started before; None = cancel. Main thread only."""
-    if part == "delays":
-        return simpledialog.askinteger(
-            "Resume Set Delays", f"{done} of {total} delay groups were set.\nStart at group:",
-            initialvalue=done + 1, minvalue=1, maxvalue=total, parent=root)
-    if done >= total:
-        again = messagebox.askyesno(
-            "Already built", "This song was already built completely.\nBuilding again on the same "
-            "grid REMOVES connections.\n\nBuild from batch 1?", default="no", parent=root)
-        return 1 if again else None
-    warning = ("\n\nBatch %d was cut off: clear the selection in game FIRST, or its delays "
-               "get connected wrongly." % (done + 1)) if dirty else ""
-    return simpledialog.askinteger(
-        "Resume Make Song", f"{done} of {total} batches are connected.{warning}\n\n"
-        "Starting at a batch that is already connected removes it.\nStart at batch:",
-        initialvalue=done + 1, minvalue=1, maxvalue=total, parent=root)
-
-
-def choose_start(part, plan, total):
-    """First batch / delay group for this run, or None to cancel."""
-    try:
-        state = progress.saved(PROGRESS_PATH, part, progress.fingerprint(plan))
-    except (OSError, ValueError) as e:
-        if not messagebox.askyesno("Saved progress unreadable", f"{e}\n\nStart from the beginning?",
-                                   default="no", parent=root):
-            return None
-        return 1
-    if not state or (state["done"] == 0 and not state.get("dirty")):
-        return 1
-    if part == "delays" and state["done"] >= total:
-        return 1  # setting a value again is harmless
-    return _ask_start(part, state["done"], total, bool(state.get("dirty")))
-
-
-def play_song():
-    global is_building
-
-    if is_building:
-        output_text.insert(tk.END, "Still finishing previous run — please wait a moment before restarting.\n")
+def toggle_run(window):
+    """F6: start the chosen job; while a run is going, pause it."""
+    global is_running, dirty_ack
+    if is_running:
+        pause_event.set()
+        _log("F6: pausing after the current batch / delay group.\n")
         return
-
-    if is_setting_delays:
-        output_text.insert(tk.END, "Set Delays is currently running — please wait for it to finish first.\n")
+    hwnd, title = window
+    if "roblox" not in title.lower():
+        _log("Not started: press F6 while Roblox is the active window.\n")
         return
+    build = job_var.get() == "build"
 
-    # ---------------- Pre-flight checks ----------------
-    warnings = []
-
-    if not chain:
-        warnings.append("  ✗ No NBS file loaded (or file has no notes)")
-
+    warnings = [] if chain else ["  ✗ No NBS file loaded (or file has no notes)"]
     warnings.extend(_grid_preflight_warnings())
     try:
         settings = _start_settings()
-    except ValueError as e:
+        start = int((next_batch_var if build else next_group_var).get())
+    except (ValueError, tk.TclError) as e:
         warnings.append(f"  ✗ {e}")
-
-    # Check that every note the song needs has at least one captured position
-    missing_notes = []
-    for note, need in required_counts.items():
-        if need > 0 and len(note_positions.get(note, [])) < need:
-            missing_notes.append(f"{note} (have {len(note_positions.get(note,[]))}/{need})")
-    if missing_notes:
-        warnings.append(f"  ✗ Missing note captures: {', '.join(missing_notes)}")
-
-    if warnings:
-        output_text.insert(tk.END, "\n⚠ Cannot start — fix these issues first:\n")
-        for w in warnings:
-            output_text.insert(tk.END, w + "\n")
-        output_text.insert(tk.END, "\n")
-        output_text.see(tk.END)
-        return
-
-    # Set the guard flag SYNCHRONOUSLY, in this main-thread call, before any
-    # thread (countdown or build) starts. This is what actually blocks a
-    # second click during the 5s countdown -- setting it later (once the
-    # countdown finished, as before) left a window where a rapid second
-    # click could sneak past the "if is_building" check above and start a
-    # second, overlapping run.
-    batches = timing.plan_batches(chain, notes_by_tick)
-    start = choose_start("build", batches, len(batches))
-    if start is None:
-        return
-
-    is_building = True
-
-    # ---------------- Minimize if option checked ----------------
-    if minimize_on_play_var.get():
+    if build:
+        missing = [f"{note} (have {len(note_positions[note])}/{need})"
+                   for note, need in required_counts.items() if len(note_positions[note]) < need]
+        if missing:
+            warnings.append(f"  ✗ Missing note captures: {', '.join(missing)}")
+    elif delay_tool_pos is None:
+        warnings.append("  ✗ Delay Timer UI position not captured")
+    if not warnings:
         try:
-            root.iconify()
-        except Exception:
-            pass
+            follow_window(hwnd)
+        except ValueError as e:
+            warnings.append(f"  ✗ {e}")
+    if warnings:
+        _log("\nCannot start, fix these first:\n" + "\n".join(warnings) + "\n")
+        return
 
+    if build:
+        batches = timing.plan_batches(chain, notes_by_tick)
+        if start > len(batches):
+            _log("This song is already built. Building again on the same grid REMOVES connections; "
+                 "for a clean grid set Next batch to 1.\n")
+            return
+        entry = saved["progress"].get("build")
+        if entry and entry.get("dirty") and entry["id"] == checkpoint.fingerprint(batches):
+            cut_off = (entry["id"], entry["done"])
+            if dirty_ack != cut_off:
+                dirty_ack = cut_off
+                _log(f"Batch {entry['done'] + 1} was cut off: clear the selection in game and put "
+                     "the tool away FIRST, then press F6 again.\n")
+                return
+        job = play_song_thread
+    else:
+        if start > len(timing.tool6_groups(chain)):
+            start = 1  # setting a value again is harmless
+        job = apply_delay_tool
+
+    dirty_ack = None
+    is_running = True  # set here, so a second F6 pauses instead of starting twice
     stop_event.clear()
     pause_event.clear()
+    save_all()
+    start = max(1, start)
 
     def _worker():
-        global is_building
+        global is_running
         try:
-            _run_job("Make Song", lambda: play_song_thread(settings, start))
+            _run_job(hwnd, lambda: job(settings, start))
         finally:
-            is_building = False
+            is_running = False
 
     threading.Thread(target=_worker, daemon=True).start()
+
 # ---------------- GUI construction (compact) ----------------
 enable_dpi_awareness()
 root = tk.Tk()
 root.title("Music macro v2.1")
 
+
+hint_var = tk.StringVar()
+tk.Label(root, textvariable=hint_var, anchor="w").pack(fill="x", padx=6, pady=(6, 0))
 
 # Output area (smaller)
 output_text = scrolledtext.ScrolledText(root, width=100, height=12)
@@ -1160,7 +1127,7 @@ canvas_notes.bind_all("<MouseWheel>", _on_mousewheel_notes)
 
 note_buttons = {}
 for i, note in enumerate(NOTE_NAMES):
-    b = tk.Button(frame_notes, text=note, width=10, command=lambda n=note: capture_note_position(n))
+    b = tk.Button(frame_notes, text=note, width=10, command=lambda n=note: set_target(("note", n)))
     b.grid(row=i//6, column=i%6, padx=2, pady=2)
     note_buttons[note] = b
 
@@ -1169,7 +1136,8 @@ corner_frame = tk.Frame(root)
 corner_frame.pack(fill="x", padx=6, pady=(4,0))
 corner_buttons = {}
 for corner in CORNERS:
-    btn = tk.Button(corner_frame, text=corner.replace("_"," ").title(), width=14, command=lambda c=corner: capture_grid_corner(c))
+    btn = tk.Button(corner_frame, text=corner.replace("_"," ").title(), width=20,
+                    command=lambda c=corner: set_target(("corner", c)))
     btn.pack(side="left", padx=6)
     corner_buttons[corner] = btn
 
@@ -1196,20 +1164,23 @@ controls.pack(pady=6, fill="x", padx=6)
 load_btn = tk.Button(controls, text="Load NBS", width=10, command=load_nbs)
 load_btn.pack(side="left", padx=4)
 
-show_grid_btn = tk.Button(controls, text="Show Grid", width=10, command=toggle_overlay)
+show_grid_btn = tk.Button(controls, text="Show Grid (F8)", width=14, command=toggle_overlay)
 show_grid_btn.pack(side="left", padx=4)
 
-# Reset Notes button (new)
-def reset_note_captures():
-    global note_positions
-    if _warn_if_run_active("reset note captures"):
+def reset_points():
+    if _warn_if_run_active("reset the points"):
         return
-    note_positions = {note: [] for note in NOTE_NAMES}
-    compute_required_counts()
-    output_text.insert(tk.END, "All note captures reset.\n")
+    if not messagebox.askyesno("Reset points", "Forget all captured points (corners, notes, "
+                               "Delay Timer UI)?", default="no", parent=root):
+        return
+    clear_points()
+    update_mapping()
+    destroy_overlay()
+    save_all()
+    refresh_labels()
+    _log("All points reset.\n")
 
-reset_notes_btn = tk.Button(controls, text="Reset Notes", width=10, command=reset_note_captures)
-reset_notes_btn.pack(side="left", padx=4)
+tk.Button(controls, text="Reset Points", width=12, command=reset_points).pack(side="left", padx=4)
 
 # grid settings compact
 cols_entry = tk.Entry(controls, width=4)
@@ -1271,44 +1242,9 @@ tk.Button(options_frame, text="Find", command=find_heard_time).pack(side="left")
 delay_tool_frame = tk.Frame(root)
 delay_tool_frame.pack(fill="x", padx=6, pady=(4,4))
 
-delay_tool_btn = tk.Button(delay_tool_frame, text="Capture Delay Timer UI", width=20)
+delay_tool_btn = tk.Button(delay_tool_frame, text="Delay Timer UI", width=24,
+                           command=lambda: set_target(("ui", None)))
 delay_tool_btn.pack(side="left", padx=4)
-
-def capture_delay_tool_pos():
-    """Capture screen position of the in-game Delay Timer UI (via F6).
-    Shares the same capturing_grid_corner arbiter flag as capture_grid_corner()
-    so only one F6 capture request is ever pending at once. Flag is set
-    synchronously here (not inside the thread) to avoid the same race
-    condition described in capture_grid_corner().
-    """
-    global capturing_grid_corner
-
-    if _warn_if_run_active("recapture the Delay Timer UI position"):
-        return
-
-    if capturing_grid_corner:
-        output_text.insert(tk.END, "Already waiting for F6 to capture something else.\n")
-        return
-    capturing_grid_corner = True
-    delay_tool_btn.config(text="Delay Timer UI: Waiting...")
-
-    def wait_f6():
-        global delay_tool_pos, capturing_grid_corner
-        try:
-            got = _wait_for_f6(timeout=20.0)
-            if not got:
-                root.after(0, lambda: delay_tool_btn.config(text="Delay Timer UI: Timed out"))
-                root.after(0, lambda: output_text.insert(tk.END, "Delay Timer UI capture timed out after 20s — click the button to try again.\n"))
-                return
-            x, y = get_cursor_pos()
-            delay_tool_pos = (x, y)
-            root.after(0, lambda: delay_tool_btn.config(text=f"Delay Timer UI: ({x},{y})"))
-        finally:
-            capturing_grid_corner = False
-
-    threading.Thread(target=wait_f6, daemon=True).start()
-
-delay_tool_btn.config(command=capture_delay_tool_pos)
 
 _spin(delay_tool_frame, "Tool 6 open (s)", delay_tool_wait_var, 10, 0.5)
 _spin(delay_tool_frame, "Before value field (s)", value_field_wait_var, 10, 0.1)
@@ -1317,74 +1253,18 @@ overlay_status_var = tk.StringVar(value="Overlay: hidden")
 status_label = tk.Label(root, textvariable=overlay_status_var)
 status_label.pack(side="left", padx=6)
 
-def run_set_delays():
-    global is_setting_delays
-
-    if is_building:
-        output_text.insert(tk.END, "Make Song is currently running — please wait for it to finish first.\n")
-        return
-
-    if is_setting_delays:
-        output_text.insert(tk.END, "Already running — ignoring duplicate Set Delays click.\n")
-        return
-
-    # ---------------- Pre-flight checks ----------------
-    warnings = _grid_preflight_warnings()
-
-    if delay_tool_pos is None:
-        warnings.append(
-            "  ⚠ Delay Timer UI position not captured — the script would equip Tool 6 "
-            "but there'd be no captured UI to paste the number into, so it will "
-            "silently do nothing. Capture it first."
-        )
-
-    try:
-        settings = _start_settings()
-    except ValueError as e:
-        warnings.append(f"  ✗ {e}")
-
-    if warnings:
-        output_text.insert(tk.END, "\n⚠ Cannot set delays — fix these issues first:\n")
-        for w in warnings:
-            output_text.insert(tk.END, w + "\n")
-        output_text.insert(tk.END, "\n")
-        output_text.see(tk.END)
-        return
-
-    # Set the guard flag SYNCHRONOUSLY before the countdown thread starts —
-    # same fix as play_song() above, and for the same reason (a second click
-    # during the 5s countdown must not be able to start a second run).
-    start = choose_start("delays", chain, len(timing.tool6_groups(chain)))
-    if start is None:
-        return
-    is_setting_delays = True
-
-    stop_event.clear()
-    pause_event.clear()
-
-    if minimize_on_play_var.get():
-        try:
-            root.iconify()
-        except Exception:
-            pass
-
-    def _worker():
-        global is_setting_delays
-        try:
-            _run_job("Set Delays", lambda: apply_delay_tool(settings, start))
-        finally:
-            is_setting_delays = False
-
-    threading.Thread(target=_worker, daemon=True).start()
-# ---------------- Bottom action row: Minimize / Set Delays / Play / Always-on-top ----------------
-minimize_on_play_var = tk.BooleanVar(value=True)
-tk.Checkbutton(root, text="Minimize on play", variable=minimize_on_play_var).pack(side="right", padx=4)
-
-set_delays_btn = tk.Button(root, text="Set Delays", width=12, command=run_set_delays)
-set_delays_btn.pack(side="right", padx=4, pady=6)
-
-play_button = tk.Button(root, text="Make Song", width=12, command=play_song)
-play_button.pack(side="right", padx=8, pady=6)
+# What F6 does, and where it continues
+job_var = tk.StringVar(value="build")
+next_batch_var = tk.IntVar(value=1)
+next_group_var = tk.IntVar(value=1)
+run_frame = tk.Frame(root)
+run_frame.pack(side="right", padx=6, pady=6)
+tk.Label(run_frame, text="F6 runs:").pack(side="left")
+for value, label, next_var, next_label in (("build", "Make Song", next_batch_var, "from batch"),
+                                           ("delays", "Set Delays", next_group_var, "from group")):
+    tk.Radiobutton(run_frame, text=label, value=value, variable=job_var).pack(side="left", padx=(10, 0))
+    tk.Label(run_frame, text=next_label).pack(side="left")
+    tk.Spinbox(run_frame, from_=1, to=100000, width=6, textvariable=next_var).pack(side="left", padx=4)
 
 # Always on top flag for main window and overlay
 always_on_top_var = tk.BooleanVar(value=False)
@@ -1422,6 +1302,7 @@ except Exception:
 def on_close():
     """Cleanly close the app and unhook global keyboard listeners."""
     stop_event.set()
+    save_all()
     _release_stuck_keys()  # the worker thread dies with the app, maybe while holding a key
     try:
         keyboard.unhook_all()
@@ -1435,24 +1316,40 @@ def on_close():
 root.protocol("WM_DELETE_WINDOW", on_close)
 
 # ---------------- Register keyboard handlers ----------------
-# Register F6 handler for capturing note positions
-keyboard.on_press_key("f6", _f6_global_handler)
+# Like the painter: F5/F6/F8 act when released (no auto-repeat), F7 as soon as it is pressed.
+# The callbacks run on the keyboard thread; the work is done on the Tk thread.
+def _on_f5(e=None):
+    root.after(0, capture_point, get_cursor_pos(), foreground_window())
 
-# Register F7 handler for stopping playback (fixed)
+def _on_f6(e=None):
+    root.after(0, toggle_run, foreground_window())
+
+def _cancel_target():
+    global target
+    target = None
+    refresh_labels()
+
 def _on_f7(e=None):
     # Only set the flag: releasing Ctrl/Shift here, under a running click, could turn it into a
     # plain connecting click. The worker releases its own keys when the guard stops it.
     global current_tool
     stop_event.set()
     current_tool = None
+    root.after(0, _cancel_target)
     _log("F7 pressed, stopping.\n")
-keyboard.on_press_key("f7", _on_f7)
+
+def _toggle_grid_hotkey():
+    if not is_running:  # a new overlay window could take the focus away from Roblox
+        toggle_overlay()
 
 def _on_f8(e=None):
-    pause_event.set()
-    _log("F8 pressed, pausing after the current batch / delay group.\n")
+    root.after(0, _toggle_grid_hotkey)
 
-keyboard.on_press_key("f8", _on_f8)
+keyboard.on_release_key("f5", _on_f5)
+keyboard.on_release_key("f6", _on_f6)
+keyboard.on_press_key("f7", _on_f7)
+keyboard.on_release_key("f8", _on_f8)
+refresh_labels()
 
 # ---------------- Start periodic refresh and mainloop ----------------
 def periodic_refresh():
@@ -1463,31 +1360,11 @@ def periodic_refresh():
     except Exception:
         pass
 
-    # update note button labels (armed / counts) - lightweight
-    try:
-        with armed_lock:
-            armed = armed_note
-        for note, btn in note_buttons.items():
-            have = len(note_positions.get(note, []))
-            need = required_counts.get(note, 0)
-            if note == armed:
-                # show Armed label if this note is armed
-                if need > 0:
-                    btn.config(text=f"{note}: Armed {have}/{need}")
-                else:
-                    btn.config(text=f"{note}: Armed {have}")
-            else:
-                if need > 0:
-                    btn.config(text=f"{note}: {have}/{need}")
-                else:
-                    btn.config(text=f"{note}: {have}")
-    except Exception:
-        pass
-
     # schedule next refresh
     root.after(200, periodic_refresh)
 
 if __name__ == "__main__":
+    restore_state()
     # Start the periodic refresh loop
     root.after(200, periodic_refresh)
 
