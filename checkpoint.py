@@ -4,12 +4,12 @@ import json
 import os
 import tempfile
 
-CORNERS = ("top_left", "top_right", "bottom_right", "bottom_left")
+CORNERS = ("top_left", "bottom_right")
 
 
 def default_state():
     return {
-        "version": 1,
+        "version": 2,
         "corners": {name: None for name in CORNERS},
         "notes": {},           # note name -> [[x, y], ...]
         "delay_ui": None,
@@ -51,10 +51,15 @@ def _validate(raw):
     if not isinstance(raw, dict):
         raise ValueError("the saved state is not a JSON object")
     state = default_state()
-    state.update({key: raw[key] for key in state if key in raw})
+    state.update({key: raw[key] for key in state if key in raw and key != "version"})
+    if isinstance(state["corners"], dict):  # the 4-corner version: keep the two that are still used
+        state["corners"] = {name: state["corners"].get(name) for name in CORNERS}
+    if raw.get("version") != 2 and isinstance(state["settings"], dict):
+        # version 1 waited 1 s after every note; that saved value must not override the new default
+        state["settings"] = {k: v for k, v in state["settings"].items() if k != "base_s"}
     corners, notes, progress = state["corners"], state["notes"], state["progress"]
     checks = {
-        "corners": isinstance(corners, dict) and set(corners) == set(CORNERS)
+        "corners": isinstance(corners, dict)
         and all(point is None or _ints(point, 2) for point in corners.values()),
         "notes": isinstance(notes, dict)
         and all(isinstance(points, list) and all(_ints(point, 2) for point in points)

@@ -6,7 +6,7 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 
 ## Pliki i narzędzia
 - Kod: musicnote.py. Punkt wyjścia: stuff/music+++/music+++/music___.py (27.08.2026, budowa z Ctrl).
-  Duża przebudowa na wzór malarza; zbędne funkcje (skew, Down/Up) wypadają.
+  Duża przebudowa na wzór malarza. Down/Up wypadło; 2 rogi + Skew X/Y wróciły z music+++ (decyzja użytkownika po teście: same 4 rogi nie wystarczały).
 - Malarz (wzór mechaniki): E:\WORKSPACE\babft_image_painter — painting.py, checkpoint.py,
   logging_config.py, windows.py, corners.py (4 rogi, refine_corners), README.md, TESTING.md.
 - Piosenki: D:\PROGRAMY\Minecraft Note Block Studio\Songs (plik ".nbs" bez nazwy: glob go nie widzi).
@@ -16,7 +16,7 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 
 ## Fakty o grze
 - Kamera płasko nad siatką delayów; cała siatka i nuty widoczne bez ruszania kamery.
-  Overlay: 4 rogi, homografia daje kropkę w każdej komórce. Punkty łapane F5.
+  Overlay: 2 zewnętrzne rogi (lewy górny, prawy dolny), Skew X/Y rozciąga kropki od środka. Punkty łapane F5.
 - Delaye i łańcuch stawia użytkownik ręcznie, rzędami od lewej do prawej, wszystkie połączone.
 - Liczy się tylko wysokość nuty (klucze 33–57); instrumenty i nuty spoza zakresu pomijamy.
 - Narzędzie 4:
@@ -37,7 +37,9 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Delay: po odpaleniu włącza się po swojej wartości i jest włączony przez czas równy wartości
   (dłużej, jeśli wejście jest przytrzymane). Sygnał w trakcie działania jest ignorowany.
   Kilka wejść działa jak LUB. Połączenia delay→delay można robić w dowolną stronę, pętle działają.
-- Bramki logiczne są szybsze od delayów (bez minimum 0,05 s); używamy ich tylko do generatora impulsu.
+- Bramki logiczne są szybsze od delayów (bez minimum 0,05 s).
+- Delay w trybie legacy nie reaguje na przytrzymanie ani na stan włącz/wyłącz, daje tylko puls.
+  Użytkownik ustawia tak pierwszy delay, więc generator impulsu z bramek nie jest potrzebny.
 - Roblox wyrzuca po 20 min bez wejścia.
 
 ## Ustalenia
@@ -47,8 +49,8 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Czasy delayów: zaokrąglać czas od początku piosenki (delay_i = zaokr(T_i) − zaokr(T_i−1)),
   przerwy > 10 s dzielić na dodatkowy delay, ticki < 0,05 s: 0,05 i odjąć od następnych.
 - Powtórzenia (ostatni etap, po testach w grze): fragment budowany raz, odpalany z łańcucha-licznika;
-  delay licznika podłączony do fragmentu ma 0,05 s; start przez generator krótkiego impulsu z bramek
-  (przytrzymany przycisk daje stały sygnał). Powtarzany fragment dłuższy niż impuls z zapasem.
+  delay licznika podłączony do fragmentu ma 0,05 s; start przez pierwszy delay w trybie legacy
+  (zamienia przytrzymany przycisk w puls). Powtarzany fragment dłuższy niż impuls z zapasem.
 
 ## Zasady
 - Najpierw test, który zawodzi z właściwego powodu, potem poprawka.
@@ -60,22 +62,23 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
   jest niebezpiecznie (utrata fokusu, ruch okna, Shift Lock). F7 zatrzymuje od razu, bez żadnego kliku po nim.
 - Sprawdzanie najwyżej przez najechanie narzędziem w znanych miejscach; zawsze napisz, czego nie wykryje.
 - Z malarza przenosimy: _wait()/_check(), pauzę przy ruchu okna, wykrywanie Shift Lock odczytem kursora,
-  atomowy zapis (checkpoint.save_state), opcjonalny log (RotatingFileHandler), 4 rogi.
+  atomowy zapis (checkpoint.save_state), opcjonalny log (RotatingFileHandler), ruch myszy
+  (skok + 1 px w tę i z powrotem bez akceleracji).
   NIE przenosimy: Knob/PaintPace, sprawdzania pikseli, rund napraw.
 - Commit i push tylko na gałęzi nie-main (np. claude/affectionate-rubin-rnrdsz). Merge i przebudowa exe
   dopiero po testach użytkownika w grze i na jego prośbę.
 - Przy długich testach w grze klikaj co najwyżej co 15 min.
 
 ## Stan (2026-12-08)
-Kroki 0-6 zrobione na gałęzi, NIE testowane w grze. Pliki: musicnote.py (GUI i wejście), timing.py,
-guards.py, checkpoint.py + test_*.py.
-Klawisze jak w malarzu: F5 łapie punkt (rogi, nuty, Delay Timer UI; przycisk wybiera, który),
-F6 start (tylko gdy Roblox z przodu) / pauza po partii, F7 stop od razu, F8 siatka.
-Stan (punkty, siatka, piosenka, ustawienia, postęp, rozmiar okna) i log: %APPDATA%\BABFT Music Macro
+Pliki: musicnote.py (GUI i wejście), timing.py, guards.py, checkpoint.py + test_*.py.
+Test w grze (2026-12-08): łączenie delayów z nutami bez błędów, Alt+Tab zatrzymuje poprawnie.
+Set Delays i nowy ruch myszy / krótsze czekanie (0,1 s) jeszcze NIE sprawdzone w grze.
+Przyciski Make Song / Set Delays (5 s na przełączenie); F5 łapie punkt, F6 start / pauza, F7 stop, F8 siatka.
+"Open tool" domyślnie wyłączone: narzędzie trzyma już użytkownik, makro nie klika 4 / 6 na starcie.
+Stan i log: %APPDATA%\BABFT Music Macro, ustawienia zapisywane od razu po zmianie
 (zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).
 Przesunięte okno Roblox przesuwa punkty, zmieniony rozmiar blokuje start.
-Narzędzie w grze ma nie być w ręce przy F6; po pauzie i końcu makro samo je chowa.
-Zostały: 7 (powtórzenia, po testach w grze) i 8 (opcje).
+Zostały: 7 (powtórzenia) i 8 (opcje).
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
 1. timing.py (bez windll/keyboard): plan partii z NBS, czasy delayów (zaokrąglanie od początku, limity),

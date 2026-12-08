@@ -120,48 +120,20 @@ def absolute_coordinate(pixel, origin, size):
     return max(0, min(65535, ((int(pixel) - origin) * 65536 + size - 1) // size))
 
 
-def _homography(quad):
-    """Mapa z kwadratu jednostkowego na 4 rogi ekranu (jak geometry._homography w malarzu)."""
-    matrix, values = [], []
-    for (u, v), (x, y) in zip(((0, 0), (1, 0), (1, 1), (0, 1)), quad):
-        matrix += [[u, v, 1, 0, 0, 0, -u * x, -v * x], [0, 0, 0, u, v, 1, -u * y, -v * y]]
-        values += [x, y]
-    for pivot in range(8):
-        row = max(range(pivot, 8), key=lambda r: abs(matrix[r][pivot]))
-        if abs(matrix[row][pivot]) < 1e-10:
-            raise ValueError("rogi nie wyznaczają siatki")
-        matrix[pivot], matrix[row] = matrix[row], matrix[pivot]
-        values[pivot], values[row] = values[row], values[pivot]
-        divisor = matrix[pivot][pivot]
-        matrix[pivot] = [m / divisor for m in matrix[pivot]]
-        values[pivot] /= divisor
-        for r in range(8):
-            factor = matrix[r][pivot]
-            if r != pivot and factor:
-                matrix[r] = [a - factor * b for a, b in zip(matrix[r], matrix[pivot])]
-                values[r] -= factor * values[pivot]
-    return values
+def grid_points(top_left, bottom_right, columns, rows, count, skew_x=0.0, skew_y=0.0):
+    """Środki pierwszych `count` komórek, rzędami od lewej do prawej (jak w music+++).
 
-
-def grid_points(quad, columns, rows, count):
-    """Środki pierwszych `count` komórek, rzędami od lewej do prawej.
-
-    `quad` to zewnętrzne rogi siatki w kolejności TL, TR, BR, BL; środki leżą pół komórki do środka.
+    Dwa rogi to zewnętrzne rogi całej siatki; skew rozciąga kropki od środka (0.01 = 1 %).
     """
     if columns <= 0 or rows <= 0 or count > columns * rows:
         raise ValueError(f"siatka {columns}x{rows} nie mieści {count} delayów")
-    turns = [(quad[(i + 1) % 4][0] - quad[i][0]) * (quad[(i + 2) % 4][1] - quad[(i + 1) % 4][1])
-             - (quad[(i + 1) % 4][1] - quad[i][1]) * (quad[(i + 2) % 4][0] - quad[(i + 1) % 4][0])
-             for i in range(4)]
-    if not (all(t > 0 for t in turns) or all(t < 0 for t in turns)):
-        raise ValueError("rogi muszą tworzyć wypukły czworokąt w kolejności TL, TR, BR, BL")
-    h = _homography(quad)
-    points = []
-    for i in range(count):
-        u, v = (i % columns + 0.5) / columns, (i // columns + 0.5) / rows
-        d = h[6] * u + h[7] * v + 1
-        points.append(((h[0] * u + h[1] * v + h[2]) / d, (h[3] * u + h[4] * v + h[5]) / d))
-    return points
+    left, right = sorted((top_left[0], bottom_right[0]))
+    top, bottom = sorted((top_left[1], bottom_right[1]))
+    centre_x, centre_y = (left + right) / 2, (top + bottom) / 2
+    cell_w, cell_h = (right - left) / columns, (bottom - top) / rows
+    return [(centre_x + (left + (i % columns + 0.5) * cell_w - centre_x) * (1 + skew_x),
+             centre_y + (top + (i // columns + 0.5) * cell_h - centre_y) * (1 + skew_y))
+            for i in range(count)]
 
 
 def wait_after_note(base_s, per_cell_s, per_connection_s, cells_in_batch, connections_before):

@@ -23,6 +23,19 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(loaded["progress"]["build"], {"id": "a", "done": 3, "dirty": True})
         self.assertEqual(os.listdir(self.folder), ["state.json"])
 
+    def test_state_from_the_4_corner_version_keeps_its_points_and_drops_the_long_wait(self):
+        os.makedirs(self.folder)
+        with open(self.path, "w") as handle:
+            handle.write('{"version": 1, "corners": {"top_left": [1, 2], "top_right": [9, 2], '
+                         '"bottom_right": [9, 8], "bottom_left": [1, 8]}, "notes": {"F#0": [[3, 4]]}, '
+                         '"settings": {"base_s": 1.0, "fps": 60, "nudge_px": 2.4}}')
+        state, problem = checkpoint.load_state(self.path)
+        self.assertIsNone(problem)
+        self.assertEqual(state["corners"], {"top_left": [1, 2], "bottom_right": [9, 8]})
+        self.assertEqual(state["notes"], {"F#0": [[3, 4]]})
+        self.assertEqual(state["settings"], {"fps": 60, "nudge_px": 2.4})
+        self.assertEqual(state["version"], 2)
+
     def test_missing_file_is_a_fresh_state(self):
         state, problem = checkpoint.load_state(self.path)
         self.assertIsNone(problem)
