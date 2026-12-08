@@ -68,6 +68,8 @@ class MacroTest(unittest.TestCase):
         musicnote._tk_call_sync = lambda func: func()
         musicnote.current_tool = None
         musicnote.stop_event.clear()
+        musicnote.pause_event.clear()
+        musicnote.PROGRESS_PATH = os.path.join(tempfile.mkdtemp(), "progress.json")
         self.window = (7, "Roblox")
         musicnote.foreground_window = lambda: self.window
         musicnote.client_bounds = lambda hwnd: (0, 0, 800, 600)
@@ -200,6 +202,57 @@ class MacroTest(unittest.TestCase):
         self.assertIn("cell 0 (tick 0)", text)
         self.assertIn("batch 1: F#0", text)
         self.assertIn("batch 2: C#7", text)
+
+
+    def saved_build(self):
+        import progress
+        batches = musicnote.timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
+        state = progress.saved(musicnote.PROGRESS_PATH, "build", progress.fingerprint(batches))
+        return state and (state["done"], state["dirty"])
+
+    def test_finished_build_is_saved(self):
+        musicnote.play_song_thread(self.settings)
+        self.assertEqual(self.saved_build(), (2, False))
+
+    def test_stop_during_selection_is_saved_as_dirty(self):
+        self.stop_after_clicks(2, musicnote._on_f7)
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(self.saved_build(), (0, True))
+
+    def test_stop_right_after_the_note_click_counts_the_batch_as_done(self):
+        self.stop_after_clicks(4, musicnote._on_f7)  # 3 delays + the note
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(self.saved_build(), (1, False))
+
+    def test_resume_starts_at_the_chosen_batch(self):
+        musicnote.play_song_thread(self.settings, start=2)
+        self.assertEqual(self.inputs(), [("key", "4"), ("click", (150, 150)), ("click", (20, 500))])
+
+    def test_f8_pauses_after_the_current_batch(self):
+        self.stop_after_clicks(1, musicnote._on_f8)
+        musicnote.play_song_thread(self.settings)
+        self.assertEqual(sum(e[0] == "click" for e in events), 4)
+        self.assertEqual(self.saved_build(), (1, False))
+
+    def test_delay_tool_resumes_at_the_chosen_group(self):
+        pasted = []
+        musicnote._tk_call_sync = lambda func: (func(), pasted.append(musicnote.root.clipboard_get()))
+        musicnote.apply_delay_tool(self.settings, start=2)
+        self.assertEqual(pasted, ["1.00"])
+
+    def test_asks_where_to_start_only_when_this_plan_was_started_before(self):
+        asked = []
+        musicnote._ask_start = lambda *args: asked.append(args) or 2
+        batches = musicnote.timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
+        self.assertEqual(musicnote.choose_start("build", batches, len(batches)), 1)
+        self.assertEqual(asked, [])
+        self.stop_after_clicks(4, musicnote._on_f7)
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(musicnote.choose_start("build", batches, len(batches)), 2)
+        self.assertEqual(asked, [("build", 1, 2, False)])
 
 
 if __name__ == "__main__":

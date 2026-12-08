@@ -7,7 +7,7 @@ import os
 import sys
 from logging.handlers import RotatingFileHandler
 import tkinter as tk
-from tkinter import filedialog, scrolledtext
+from tkinter import filedialog, messagebox, scrolledtext, simpledialog
 import ctypes
 from ctypes import wintypes
 import threading
@@ -15,6 +15,7 @@ import keyboard
 import math
 import time
 
+import progress
 import timing
 from guards import Guard, Interrupted
 # ---------------- Windows constants ----------------
@@ -61,7 +62,8 @@ frame_s = 1 / 30
 nudge_px = 2.4
 
 COUNTDOWN_S = 5       # time to switch to Roblox before a run starts
-stop_event = threading.Event()  # F7
+stop_event = threading.Event()  # F7: stop now
+pause_event = threading.Event()  # F8: stop after the current batch / delay group
 guard = None          # Guard of the running job: every wait and click goes through it
 
 # Active hotbar tool (1-9). Tracked so equip_tool() only presses a key when the tool actually changes.
@@ -97,6 +99,7 @@ _last_drawn_params = None
 # ---------------- Optional log file ----------------
 APP_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 LOG_PATH = os.path.join(APP_DIR, "musicnote.log")
+PROGRESS_PATH = os.path.join(APP_DIR, "progress.json")
 log = logging.getLogger("musicnote")
 log.setLevel(logging.INFO)
 log.propagate = False
@@ -813,7 +816,7 @@ def _hold_key_and_click(key, points):
     guard.wait(KEY_FRAMES * frame_s)
 
 
-def apply_delay_tool(settings):
+def apply_delay_tool(settings, start=1):
     """Use the in-game delay tool (slot 6 / Delay Timer UI) to set delay times on all delay
     blocks: one pass per value (timing.tool6_groups), Shift-click to select, paste the value.
     """
@@ -835,7 +838,13 @@ def apply_delay_tool(settings):
     _log(f"Delay tool: {len(groups)} delay group(s) to apply.\n")
     log.info("set delays: song=%s delays=%d groups=%d settings=%s", song_name, len(chain), len(groups), settings)
 
+    plan_id = progress.fingerprint(chain)
     for n, (value_cs, cells) in enumerate(groups, 1):
+        if n < start:
+            continue
+        if pause_event.is_set():
+            _log(f"Paused before delay group {n}/{len(groups)}. Press Set Delays to resume.\n")
+            return
         started = time.perf_counter()
         # Press 6 twice to deselect the previous group and re-arm the tool
         _press('6')
@@ -864,13 +873,14 @@ def apply_delay_tool(settings):
         _press('6')
         _press('6')
 
+        progress.update(PROGRESS_PATH, "delays", id=plan_id, done=n)
         _log(f"Delay tool: applied {value_str} to {len(cells)} delays.\n")
         log.info("group %d/%d value=%s delays=%d first_cell=%d total=%.2fs",
                  n, len(groups), value_str, len(cells), cells[0], time.perf_counter() - started)
 
 
 # ---------------- Play logic ----------------
-def play_song_thread(settings):
+def play_song_thread(settings, start=1):
     """Runs the Make Song build, one batch (note, capture slot) at a time: click the batch's
     first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
     Guarded / flagged by play_song(), which sets is_building and checked the note captures.
@@ -883,11 +893,18 @@ def play_song_thread(settings):
     set_file_logging(settings["log"])
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     equip_tool(4)
+    plan_id = progress.fingerprint(batches)
 
     for n, batch in enumerate(batches, 1):
+        if n < start:
+            continue
+        if pause_event.is_set():
+            _log(f"Paused before batch {n}/{len(batches)}. Press Make Song to resume.\n")
+            return
         started = time.perf_counter()
         _log(f"[{n}/{len(batches)}] {batch.note} #{batch.slot + 1}: {len(batch.cells)} delay(s), "
              f"{batch.connections_before} connection(s) already in the build\n")
+        progress.update(PROGRESS_PATH, "build", id=plan_id, done=n - 1, dirty=True)
         try:
             move_and_click_abs(*tick_positions[batch.cells[0]])
             if len(batch.cells) > 1:
@@ -897,6 +914,7 @@ def play_song_thread(settings):
             _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
                  "in game before clicking any delay with tool 4.\n")
             raise
+        progress.update(PROGRESS_PATH, "build", id=plan_id, done=n, dirty=False)  # the note is clicked
         selected = time.perf_counter() - started
         wait_s = timing.wait_after_note(
             settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
@@ -991,6 +1009,41 @@ def find_heard_time():
     output_text.see(tk.END)
 
 
+def _ask_start(part, done, total, dirty):
+    """Ask where to continue a plan that was started before; None = cancel. Main thread only."""
+    if part == "delays":
+        return simpledialog.askinteger(
+            "Resume Set Delays", f"{done} of {total} delay groups were set.\nStart at group:",
+            initialvalue=done + 1, minvalue=1, maxvalue=total, parent=root)
+    if done >= total:
+        again = messagebox.askyesno(
+            "Already built", "This song was already built completely.\nBuilding again on the same "
+            "grid REMOVES connections.\n\nBuild from batch 1?", default="no", parent=root)
+        return 1 if again else None
+    warning = ("\n\nBatch %d was cut off: clear the selection in game FIRST, or its delays "
+               "get connected wrongly." % (done + 1)) if dirty else ""
+    return simpledialog.askinteger(
+        "Resume Make Song", f"{done} of {total} batches are connected.{warning}\n\n"
+        "Starting at a batch that is already connected removes it.\nStart at batch:",
+        initialvalue=done + 1, minvalue=1, maxvalue=total, parent=root)
+
+
+def choose_start(part, plan, total):
+    """First batch / delay group for this run, or None to cancel."""
+    try:
+        state = progress.saved(PROGRESS_PATH, part, progress.fingerprint(plan))
+    except (OSError, ValueError) as e:
+        if not messagebox.askyesno("Saved progress unreadable", f"{e}\n\nStart from the beginning?",
+                                   default="no", parent=root):
+            return None
+        return 1
+    if not state or (state["done"] == 0 and not state.get("dirty")):
+        return 1
+    if part == "delays" and state["done"] >= total:
+        return 1  # setting a value again is harmless
+    return _ask_start(part, state["done"], total, bool(state.get("dirty")))
+
+
 def play_song():
     global is_building
 
@@ -1036,6 +1089,11 @@ def play_song():
     # countdown finished, as before) left a window where a rapid second
     # click could sneak past the "if is_building" check above and start a
     # second, overlapping run.
+    batches = timing.plan_batches(chain, notes_by_tick)
+    start = choose_start("build", batches, len(batches))
+    if start is None:
+        return
+
     is_building = True
 
     # ---------------- Minimize if option checked ----------------
@@ -1046,11 +1104,12 @@ def play_song():
             pass
 
     stop_event.clear()
+    pause_event.clear()
 
     def _worker():
         global is_building
         try:
-            _run_job("Make Song", lambda: play_song_thread(settings))
+            _run_job("Make Song", lambda: play_song_thread(settings, start))
         finally:
             is_building = False
 
@@ -1283,9 +1342,13 @@ def run_set_delays():
     # Set the guard flag SYNCHRONOUSLY before the countdown thread starts —
     # same fix as play_song() above, and for the same reason (a second click
     # during the 5s countdown must not be able to start a second run).
+    start = choose_start("delays", chain, len(timing.tool6_groups(chain)))
+    if start is None:
+        return
     is_setting_delays = True
 
     stop_event.clear()
+    pause_event.clear()
 
     if minimize_on_play_var.get():
         try:
@@ -1296,7 +1359,7 @@ def run_set_delays():
     def _worker():
         global is_setting_delays
         try:
-            _run_job("Set Delays", lambda: apply_delay_tool(settings))
+            _run_job("Set Delays", lambda: apply_delay_tool(settings, start))
         finally:
             is_setting_delays = False
 
@@ -1372,6 +1435,12 @@ def _on_f7(e=None):
     current_tool = None
     _log("F7 pressed, stopping.\n")
 keyboard.on_press_key("f7", _on_f7)
+
+def _on_f8(e=None):
+    pause_event.set()
+    _log("F8 pressed, pausing after the current batch / delay group.\n")
+
+keyboard.on_press_key("f8", _on_f8)
 
 # ---------------- Start periodic refresh and mainloop ----------------
 def periodic_refresh():
