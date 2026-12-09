@@ -185,9 +185,12 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   testach): zielony, cyjan i niebieski zgodne, pomarańczowy (zielony kanał 185-228) i żółty (231-255) rozdzielone bez
   nakładania; najbliższy-kolor-z-palety myli te dwa, bo światło w grze rozjaśnia pomarańcz.
 - Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17).
-- Nie sprawdzone w grze (2026-12-10): malowanie kolorami z timing.time_colours (16 różnych komórek palety, w tym nigdy
-  nieklikanych w grze: szarości, brązy, róże; wzór położenia komórek ten sam co wyżej). Do sprawdzenia: Paint Delays na
-  całej piosence i odczyt koloru każdego delaya (grupy czasów muszą dać rozdzielne kolory, jeden na czas).
+- Test w grze 2026-12-10 (okno 1920 x 1009, FPS 30, piosenka użytkownika, Repeats włączone, 710 delayów, 16 kolorów z
+  timing.time_colours, w tym nigdy wcześniej nieklikane szarości, brązy i róże): bieg 86 s z 8 s startu, 726 klików (16 w
+  paletę + 710 w delaye). Odczyt koloru KAŻDEGO delaya ze zrzutu (tylko w moich testach, okno Claude zminimalizowane: bez
+  tego zasłania prawą część siatki i delaye wyglądają na czarne): 710/710 najbliżej średniej własnej grupy, 0 czarnych,
+  najmniejszy odstęp średnich dwóch grup 69 w RGB. Gra rozjaśnia kolory (zieleń 01fe00 czyta się jako 16 ff 16, pomarańcz
+  da8341 jako f1 a0 43), więc porównywać grupy ze sobą, nie z wartością z palety.
 ## Clear Song (2026-12-09)
 - Zadanie (Advanced, obok Fix): dla każdego użytego bloku nuty klik w nutę, potem "Unbind block" (zdejmuje wszystkie jej
   połączenia z delayami; łańcuch delayów zostaje). 44 kliki zamiast 1946. Czekanie po każdej nucie jak w Make Song
