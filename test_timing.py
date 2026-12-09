@@ -73,18 +73,25 @@ class PlanBatchesTest(unittest.TestCase):
 
 
 class ToolGuiTest(unittest.TestCase):
-    def test_positions_match_what_was_measured_in_game(self):
-        # (client width, height): ((button centre x, y), field centre y), measured in game with tools 4 / 6
-        for (width, height), (button, field_y) in {(984, 661): ((75.5, 141), 348.5),
-                                                   (1284, 761): ((98, 155), 368.5),
-                                                   (1084, 911): ((83, 176), 398.5),
-                                                   (1584, 861): ((120.5, 169), 388.5),
-                                                   (1347, 658): ((102.5, 140.5), 347.5)}.items():
+    # In game, tools 4 and 6, window sizes (client width, height): the button's x1 and y0..y1 (it starts at x = 2)
+    # and the "Delay time" field's y0..y1 in pixels from the client's top left corner; the field is 120-176 wide.
+    MEASURED = {(800, 599): (121, 112, 152, 326, 345), (984, 661): (149, 118, 164, 339, 358),
+                (1284, 761): (194, 128, 182, 359, 378), (1084, 911): (164, 143, 209, 389, 408),
+                (1584, 861): (239, 138, 200, 379, 398), (1884, 599): (284, 112, 152, 326, 345),
+                (884, 961): (134, 148, 218, 399, 418)}
+
+    def test_both_points_are_inside_what_was_measured_in_game(self):
+        for (width, height), (x1, y0, y1, field_y0, field_y1) in self.MEASURED.items():
             unbind, delay_field = timing.tool_gui_points(width, height)
-            self.assertAlmostEqual(unbind[0], button[0], delta=1.5)
-            self.assertAlmostEqual(unbind[1], button[1], delta=1.5)
-            self.assertAlmostEqual(delay_field[0], 148, delta=3)
-            self.assertAlmostEqual(delay_field[1], field_y, delta=1.5)
+            self.assertTrue(2 <= unbind[0] <= x1 and y0 <= unbind[1] <= y1 + 2, (width, height, unbind))
+            self.assertTrue(120 <= delay_field[0] <= 176 and field_y0 <= delay_field[1] <= field_y1,
+                            (width, height, delay_field))
+
+    def test_the_maximized_window_matches_the_screenshot(self):
+        # 1920 x 1009: button 2..290 x 153..227, field 120..176 x 409..427 (read off a screenshot)
+        unbind, delay_field = timing.tool_gui_points(1920, 1009)
+        self.assertTrue(2 <= unbind[0] <= 290 and 153 <= unbind[1] <= 229, unbind)
+        self.assertTrue(409 <= delay_field[1] <= 427, delay_field)
 
 
 class Tool6GroupsTest(unittest.TestCase):

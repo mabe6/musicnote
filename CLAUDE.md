@@ -36,11 +36,12 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Zaznaczenie czyści dwukrotne wciśnięcie klawisza narzędzia ("4" wyłącza, "4" włącza; sprawdzone w grze 2026-12-09).
   Zaznaczony delay podświetla połączone z nim sąsiednie delaye. Wszystkie bloki mają prostokątny hitbox.
 - Roblox ignoruje klik bez wcześniejszego ruchu myszy (tak samo klik z narzędzia do sterowania komputerem): stąd skok + 1 px tam i z powrotem.
-- GUI narzędzi leży zawsze w tym samym miejscu i skaluje się z oknem (pomiar w grze na 6 rozmiarach okna, błąd < 1,5 px;
-  wzór w timing.tool_gui_points, test_timing.ToolGuiTest): "Unbind block" i "Select all" (niepotrzebny) to ten sam
-  prostokąt, szeroki na 15 % okna; przycisk i pole "Delay time" (panel pod nim, stały rozmiar, x = 148 px) mają
-  pozycję liniową od wysokości okna. Dlatego makro nie łapie już tych punktów. Sprawdzone tylko na tym komputerze
-  (Roblox, okno 984-1920 px szerokie); inny DPI lub układ GUI może to zmienić.
+- GUI narzędzi leży zawsze w tym samym miejscu i skaluje się z oknem; makro nie łapie już tych punktów. Zasada
+  (pomiar w grze na 8 rozmiarach okna 800-1920 x 599-1009, timing.tool_gui_points, test_timing.ToolGuiTest): GUI gry
+  zajmuje okno bez paska Roblox u góry (58 px), więc wysokość GUI = H - 58. "Unbind block" i "Select all"
+  (niepotrzebny) to ten sam prostokąt: od x = 2 px, szeroki na 15 % okna, od 10 % do 18 % wysokości GUI.
+  Panel właściwości zaczyna się na 20 % wysokości GUI i ma stały rozmiar: pole "Delay time" jest 170 px niżej,
+  środek w poziomie 148 px. Sprawdzone tylko na tym komputerze; inny DPI lub układ GUI może to zmienić.
 - "Show visuals" (lewy bok): wyłącza linie połączeń; może zmniejszyć lag klienta, NIE sprawdzone.
 - Narzędzie 6: wartości 0,05–10 s, krok 0,01; poza zakresem gra zaokrągla (niekorzystnie).
   Wiele bloków z przytrzymanym Shiftem; Shift Lock musi być wyłączony
@@ -83,7 +84,11 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 ## Stan (2026-12-08)
 Pliki: musicnote.py (GUI i wejście), timing.py, guards.py, checkpoint.py, overlay.py (okna nad grą bez fokusu i klików) + test_*.py.
 Test w grze (2026-12-08): łączenie delayów z nutami bez błędów, Alt+Tab zatrzymuje poprawnie.
-Set Delays i nowy ruch myszy / krótsze czekanie (0,1 s) jeszcze NIE sprawdzone w grze.
+Test w grze (2026-12-09, świat bez połączeń do nut): Make Song od delaya 1 przeszedł 22/22 kroków w 225 s, linie idą od nut
+do delayów (linie widać zawsze: "Show visuals" zaznaczone nie znaczy, że budowa istnieje). Set Delays: z wyliczonego pola
+"Delay time" ustawione grupy 1-2 (265 delayów), odczyt w grze: delay 1 = 0,06, delay 2 = 0,22; reszta (508) nie zrobiona,
+bo bieg przerywały okno Claude (nakładka na prawej części siatki kradnie klik i fokus), ruch myszy i F7 od użytkownika.
+Podczas testu w grze nie ruszać myszy ani klawiatury; makro słusznie staje przy ruchu kursora, utracie fokusu i F7.
 Make Song / Set Delays tylko WYBIERAJĄ zadanie (przycisk wciśnięty, "press F6 when ready"); F6 start / pauza,
 F7 stop albo anuluj wybór, F5 łapie punkt, F8 kropki i nazwane punkty; status nad grą.
 Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Niepotrzebne przyciski

@@ -123,14 +123,20 @@ def grid_points(top_left, bottom_right, columns, rows, count, skew_x=0.0, skew_y
             for i in range(count)]
 
 
+TOPBAR_INSET = 58  # px: pasek Roblox u góry okna; GUI gry liczy skale od reszty okna (wyszło z pomiarów)
+
+
 def tool_gui_points(width, height):
     """Środki (px od lewego górnego rogu okna gry) przycisku "Unbind block" narzędzia 4 i pola "Delay time"
     narzędzia 6 dla okna o danym rozmiarze.
 
-    Dopasowane do pomiarów w grze na 6 rozmiarach okna (błąd < 1,5 px): przycisk ma 15 % szerokości okna,
-    jego pozycja i pole zależą liniowo od wysokości, a panel z polem ma stały rozmiar i stałe x.
+    Zasada (pomiar na 8 rozmiarach okna 800-1920 x 599-1009, zawsze w prostokącie z pomiaru): GUI gry zajmuje okno
+    bez paska u góry (wysokość H - 58). Przycisk (Select all i Unbind block to ten sam): od x = 2 px, szeroki na
+    15 % okna, od 10 % do 18 % tej wysokości. Panel właściwości zaczyna się na 20 % tej wysokości i ma stały rozmiar,
+    więc pole "Delay time" jest 170 px niżej, a jego środek w poziomie to 148 px.
     """
-    return (1.7 + 0.075 * width, 48.5 + 0.14 * height), (148.0, 216.3 + 0.2 * height)
+    area = height - TOPBAR_INSET
+    return (2 + 0.075 * width, TOPBAR_INSET + 0.14 * area), (148.0, TOPBAR_INSET + 0.2 * area + 170)
 
 
 def wait_after_note(base_s, per_cell_s, per_connection_s, cells_in_batch, connections_before):
