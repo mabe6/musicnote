@@ -32,7 +32,7 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Linie połączeń są niewidoczne/za gęste; brak weryfikacji obrazu i nie zakładaj jej.
 - Narzędzie 4 ma "Unbind" (odznacza) i "Unbind All": usuwa wszystko z zaznaczonego delaya (nuty i oba
   połączenia łańcucha; potwierdzone przez użytkownika). Używa go tylko Fix; gdzie indziej nie dodawać bez pytania.
-  NIEsprawdzone: czy Unbind All od razu odznacza delay (Fix to zakłada).
+  Potwierdzone przez użytkownika (2026-12-09): Unbind All od razu odznacza delay (Fix na tym polega).
 - Narzędzie 6: wartości 0,05–10 s, krok 0,01; poza zakresem gra zaokrągla (niekorzystnie).
   Wiele bloków z przytrzymanym Shiftem; Shift Lock musi być wyłączony
   (Roblox Settings → Shift Lock Switch: Off).
