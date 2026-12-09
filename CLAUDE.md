@@ -186,9 +186,13 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   dokładnie krawędzie planu, więc usuwa też błędne łącze przez przerwę w linii) albo łączy je ręcznie.
 - Wynik na piosence użytkownika (773 delaye): 3 fragmenty (19, 24 i 26 komórek, każdy 2 razy) = 710 delayów, 1757 klików
   zamiast 1946 (~21 s z 223 s). Mała oszczędność: opcja ma sens dla piosenek z dużą liczbą powtórzeń.
+- Przygotowanie w grze 2026-12-09 (repeat_test.nbs, 20 delayów w pierwszym rzędzie istniejącej siatki, rozstaw 48 x 17):
+  Make Song 14 s (18 połączeń z nutami, 4 kroki), Fix na 10, 20, 2, 7 (po 6 lub 10 klików), Set Delays 15 s (0,25 s na
+  18 delayach, 2,50 s na 2). Sprawdzone zaznaczeniem narzędziem 4 (podświetlenie sąsiadów): delay 11 łączy się z 2, 7 i 12
+  (nie z 10); delay 10 tylko z 9 (nie z 11); delay 20 tylko z 19 (nie z 21). Fix z dodatkowym łączem działa.
 - NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
-  słuch na krótkiej piosence z powtórzeniem); Fix na delayu z dodatkowym łączem. Zmiana pola Cell zmienia id planu, więc
-  zapisany postęp sprzed tej wersji przepada (numer "from delay" wpisać ręcznie).
+  słuch); tryb legacy delaya 1. Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
+  (numer "from delay" wpisać ręcznie).
 
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
