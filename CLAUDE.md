@@ -247,23 +247,25 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Pułapka mojego sprawdzania: klik zwykłym narzędziem do sterowania komputerem w prawym dolnym rogu siatki (x > ~950, rzędy
   13-14) narzędziem 6 nie zaznacza (panel pusty), klik makra (skok, -1 px, +1 px, przytrzymanie) zaznacza wszędzie. Odczyt
   wartości robić klikiem makra (harness valprobe), nie ręcznym.
-- Narzut gry (2026-12-09/10). Gra przedłuża każdy delay o ok. 3 ms (zmierzone na komputerze użytkownika: zrzuty ekranu w
-  ~37 klatkach/s, początki animacji glifów 23 nut, każde zagranie dopasowane do planu per wysokość dźwięku, rozdzielczość
-  ~27 ms; FPS gry 113-143): po 641 delayach piosenka kończyła się o ~2 s za późno (tempo ~1,8 % wolniejsze), a po każdym z
-  6 wystąpień powtórzonego fragmentu linia główna ruszała o (n-1) x 3 ms = 0,05-0,08 s za wcześnie (fragment to n delayów,
-  przerwa za niego jeden). Użytkownik usłyszał to przy powtórzeniach ("idzie dalej za szybko").
-  Próbowałem to naprawić: dodatek do przerwy (commit c3bf824), potem odejmowanie narzutu od każdego delaya w plan_chain z
-  jednym polem "Game adds to every delay (ms)" (commit cd70184). W grze zadziałało (po całej piosence odchyłka czasu
-  zagrania od planu w ±0,1 s, skoków po powtórzeniach nie było). DECYZJA UŻYTKOWNIKA 2026-12-10: "nie dodawaj sztucznie
-  sekund... to zwykłe makro do robienia piosenek ma być proste do użytkowania dla innych", piosenki nie zmieniać przez
-  zaokrąglanie, tego, co robi gra, nie poprawiać. Cofnięte (pliki z 26a5d37), pole usunięte: plan to dokładne czasy z
-  piosenki. Skutki, o których użytkownik wie: piosenka w grze kończy się ok. 2 s później niż w planie, a po każdym
-  powtórzonym fragmencie (opcja Repeats, domyślnie wyłączona) linia główna rusza o ok. 0,05-0,08 s za wcześnie.
-  Gdyby to wróciło jako problem: przerwa za fragment złożona z tylu delayów co fragment (te same wartości) wyrównuje skoki
-  bez żadnej stałej, ale oszczędza tylko połączenia z nutami (~190 klików), nie delaye.
-  Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona przez użytkownika: wymagałaby zmiany czasów
-  piosenki; więcej powtórzeń/mniej delayów nie badane (przerwane po tej decyzji).
-- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
+- Narzut gry (2026-12-09/10). Gra przedłuża każdy delay, przez który przechodzi sygnał, o ok. 3 ms (zmierzone na
+  komputerze użytkownika: zrzuty ekranu w ~37 klatkach/s, początki animacji glifów 23 nut, każde zagranie dopasowane do
+  planu per wysokość dźwięku, rozdzielczość ~27 ms; FPS gry 113-143). Skutki: (1) po 641 delayach piosenka kończy się o ~2 s
+  za późno (tempo ~1,8 % wolniejsze); (2) fragment z n komórek to n takich skoków, a przerwa, która go zastępuje, tylko jeden:
+  po każdym z 6 wystąpień linia główna ruszała o (n-1) x 3 ms = 0,05-0,08 s za wcześnie (użytkownik usłyszał: "idzie dalej
+  za szybko"; czasy "nominalne" w test_timing były równe, więc test tego nie łapał).
+  DECYZJA UŻYTKOWNIKA 2026-12-10: piosenki nie zmieniać ("nie dodawaj sztucznie sekund", makro ma być proste), więc (1)
+  zostaje (próba odejmowania narzutu od każdego delaya w plan_chain, commit cd70184, wycofana). (2) naprawiamy tylko w
+  przerwie po powtórzeniu (wariant B, "Tak, wariant B"; wariant A, przerwa z tylu delayów co fragment, dałby dokładnie i
+  bez stałej, ale siatka urosłaby z 710 do ~842 delayów, bo fragmenty występują tylko 2 razy: odrzucony).
+  timing.pause_values(czas, n komórek, hop_ms) = czas + (n - delaye przerwy) x hop_ms (zaokrąglone do 0,01 s, jeszcze jeden
+  delay, gdy dodatek przekroczy 10 s); fold_repeats(..., hop_ms). Pole "Extra per delay it replaces (ms)" w Advanced
+  ("Repeats: pause of a repeated part", domyślnie 3,0, zapisywane, zmiana planuje piosenkę od nowa; 0 = bez dodatku). 3 ms to
+  pomiar na jednym komputerze: stała do dostrojenia na słuch, nie prawo gry.
+  Na piosence użytkownika przerwy to 3,27 / 4,08 / 4,07 s (bez dodatku 3,22 / 4,00 / 4,00), po dwa razy. W grze (2026-12-09):
+  Set Delays od delaya 152 i odczyt 6 przerw + delaya 1 i 151 klikiem makra zgodne z planem; nagranie całej piosenki po tej
+  poprawce: czas widziany idzie za planem prostego łańcucha z dokładnością do ±0,02 s przy wszystkich 6 powtórzeniach.
+  Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona: wymagałaby zmiany czasów piosenki; więcej
+  powtórzeń/mniej delayów nie badane.- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).
 

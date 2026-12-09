@@ -229,6 +229,51 @@ class FoldRepeatsTest(unittest.TestCase):
                 self.assertAlmostEqual(seconds, flat[cell.tick])   # the phrase: its first play
         self.assertAlmostEqual(timing.cell_times(folded)[8], flat[16])  # the last note, after both pauses
 
+    def hop_times(self, chain, hop_cs):
+        """Game seconds when every cell plays if each delay the signal passes also costs hop_cs (the game's overhead)."""
+        times, out = [None] * len(chain), {}
+        for a, b in timing.chain_edges(chain):
+            out.setdefault(a, []).append(b)
+        times[0], todo = chain[0].value_cs + hop_cs, [0]
+        while todo:
+            i = todo.pop()
+            for j in out.get(i, ()):
+                t = times[i] + chain[j].value_cs + hop_cs
+                if times[j] is None or t < times[j]:
+                    times[j] = t
+                    todo.append(j)
+        return times
+
+    def test_the_pause_adds_the_overhead_of_the_delays_it_replaces_so_the_main_line_does_not_get_ahead(self):
+        # measured in game: every delay a signal passes takes ~3 ms longer than its value, and the pause is one delay
+        # where the phrase is `length` delays: without the extra the main line goes on early, after each phrase
+        notes, chain = song([50], P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)   # 1 cs a delay
+        self.assertEqual([c.value_cs for c in folded if c.tick is None], [54, 54])   # 50 + (5 - 1) * 1
+        flat = dict(zip((c.tick for c in chain), self.hop_times(chain, 1)))
+        for cell, t in zip(folded, self.hop_times(folded, 1)):
+            if cell.tick is not None:
+                self.assertEqual(t, flat[cell.tick])   # every note plays at the straight chain's second, overhead included
+
+    def test_the_overhead_is_rounded_to_the_game_step_and_is_zero_without_it(self):
+        notes, chain = song([50], P, Q, P, [51])
+        self.assertEqual([c.value_cs for c in timing.fold_repeats(chain, notes, 5, hop_ms=3) if c.tick is None], [51, 51])
+        self.assertEqual([c.value_cs for c in timing.fold_repeats(chain, notes, 5, hop_ms=0) if c.tick is None], [50, 50])
+
+    def test_the_overhead_of_a_split_pause_counts_one_delay_per_part(self):
+        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # 15 cells of 1 s
+        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)
+        parts = [c.value_cs for c in folded[1:3]]
+        self.assertEqual(sum(parts), 1500 + 13)   # 15 cells replaced by 2 delays: 13 hops fewer
+        self.assertTrue(all(value <= timing.DELAY_MAX_CS for value in parts))
+
+    def test_the_extra_never_pushes_a_pause_over_the_game_limit(self):
+        notes, chain = song([50], P * 2, Q, P * 2, [51], tempo=1.0)   # 10 cells of 1 s: exactly one full delay of 10 s
+        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)
+        pauses = [c.value_cs for c in folded if c.tick is None]
+        self.assertEqual(sum(pauses), 2 * (1000 + 10 - 2))   # two pauses of two delays each: 10 cells -> 2 hops
+        self.assertTrue(all(value <= timing.DELAY_MAX_CS for value in pauses))
+
     def test_the_notes_of_the_second_play_are_not_connected_again(self):
         notes, chain = song([50], P, Q, P, [51])
         folded = timing.fold_repeats(chain, notes, 5)
