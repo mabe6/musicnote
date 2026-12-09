@@ -151,9 +151,14 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Trzecie zadanie obok Make Song / Set Delays: narzędzie 3 w ręku, przycisk, F6. Dla każdej klasy prędkości: klik w
   komórkę palety, potem klik w każdy delay tej klasy (klik z narzędziem 3 maluje blok; sprawdzone w grze na delayu 3).
   Bez pisania RGB i bez sprawdzania obrazu: tylko gotowa paleta (kod malarza do typowania RGB zbędny przy 9 kolorach).
-- Klasa = skala logarytmiczna czasu delaya od najkrótszego do najdłuższego w piosence (nie od delaya startu: kolory nie
-  zmieniają się przy wznawianiu): 9 klas, od najszybszych: czerwony, pomarańczowy, żółty, zielony, cyjan, niebieski
-  średni, niebieski, fiolet, purpura. Postęp i wznawianie jak Set Delays (po klasie), zawsze od delaya 1.
+- Kolor zależy od CZASU delaya, nie od piosenki (decyzja użytkownika 2026-12-09: "default 1 i 3"): tabela wierszy
+  (górna granica czasu, komórka palety), delay bierze pierwszy wiersz, którego granicy nie przekracza; ostatni wiersz bierze
+  resztę. Domyślnie (timing.DEFAULT_COLOURS, granice to wybór, nie pomiar): do 0,10 s czerwony, 0,15 pomarańczowy, 0,25
+  żółty, 0,40 zielony, 0,60 cyjan, 1,00 niebieski średni, 2,00 niebieski, 5,00 fiolet, wolniejsze purpura. Poprzednia skala
+  względna (min..max piosenki) usunięta. Okno "Colours..." (przy Paint Delays) edytuje tabelę: granica czasu w polu, kolor
+  kliknięciem w obrazek palety (timing.PALETTE_COLOURS, kolory komórek odczytane ze zrzutu); tabela zapisuje się w
+  settings["paint_colours"], uszkodzona wraca do domyślnej bez utraty punktów; zmiana tabeli zmienia id planu (malowanie
+  znów do zrobienia). Postęp i wznawianie jak Set Delays (po kolorze), zawsze od delaya 1.
 - Panel palety (pomiar w grze na 17 rozmiarach okna, 139 z 139 komórek trafionych; współrzędne w kliencie okna gry):
   kwadrat przy lewej krawędzi, bok = max(266, min(0,2·W + 16,2, 0,4·H − 7)), środek pionowy = 0,6·H − 57,5.
   Siatka sześciokątna 13 rzędów po 7…13…7 komórek, wyśrodkowana poziomo, odstęp poziomy 27,4 / 397 boku, pionowy
@@ -164,10 +169,25 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   przy starcie z zaznaczonym czerwonym i z fioletowym. Sondą (klik w kolor, zrzut panelu): każdy z 8 klików w paletę
   wybiera właściwy kolor, panel zostaje paletą.
 - Pułapka: raz (pierwszy bieg) panel stał jako KOŁO KOLORÓW (Hue/Saturation/Value, przycisk "Less" zamiast "More") i
-  kliki w paletę trafiały w koło: delaye wyszły różowe i zielone. Przyczyny nie ustaliłem (nie dało się powtórzyć, kliknięcie
-  w zaznaczony kolor ani podwójne go nie otwiera). Makro tego nie widzi; przy wyborze zadania pisze w logu, że ma być
-  paleta sześciokątów, a przy kole kliknąć "Less". "Less" i "More" leżą w tym samym miejscu panelu.
-- Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17), kolor po wznowieniu w środku biegu.
+  kliki w paletę trafiały w koło: delaye wyszły różowe i zielone. Użytkownik na to odpisał "Kolorowanie ja to zrobiłem":
+  rozumiem, że panel przełączył sam, więc to nie błąd makra (nie dało się też powtórzyć, kliknięcie w zaznaczony kolor ani
+  podwójne go nie otwiera). Makro panelu nie widzi; przy wyborze zadania pisze w logu, że ma być paleta sześciokątów,
+  a przy kole kliknąć "Less". "Less" i "More" leżą w tym samym miejscu panelu.
+- Test w grze 2026-12-09 nowej tabeli (773 delaye, FPS 30, świat zaczęty od czarnych delayów): 6 kolorów użytych (1 + 407 +
+  343 + 16 + 4 + 2 delayów); bieg 1 spauzowany po 30 s (408 pomalowanych, pauza na granicy koloru), bieg 2 wznowił od
+  kolejnego koloru (pierwszy klik w żółty) i skończył: 369 klików. Odczyt koloru każdego delaya ze zrzutu (tylko w moich
+  testach): zielony, cyjan i niebieski zgodne, pomarańczowy (zielony kanał 185-228) i żółty (231-255) rozdzielone bez
+  nakładania; najbliższy-kolor-z-palety myli te dwa, bo światło w grze rozjaśnia pomarańcz.
+- Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17).
+## Clear Song (2026-12-09)
+- Zadanie (Advanced, obok Fix): dla każdego użytego bloku nuty klik w nutę, potem "Unbind block" (zdejmuje wszystkie jej
+  połączenia z delayami; łańcuch delayów zostaje). 44 kliki zamiast 1946. Czekanie po każdej nucie jak w Make Song
+  (baza + a × jej połączenia + b × połączenia jeszcze w budowie), bez nowych stałych. Można powtarzać (nuta bez połączeń
+  jest tylko odznaczana); F6 pauzuje między nutami, start zaczyna od początku. Po końcu zapomina postęp Make Song
+  (kolejny Make Song bez pytania), po przerwaniu go zostawia i każe wyczyścić zaznaczenie (4, 4) i powtórzyć.
+- Pomysł użytkownika ("dobry pomysł"). Wyłączanie "Show visuals" na czas budowy robi sam użytkownik, makro tego nie robi.
+- Test w grze: czeka (czyściłby piosenkę testową z powtórzeniem, zanim użytkownik ją odsłucha).
+
 ## Powtórzenia ("Repeats", 2026-12-09)
 - Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
   Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej); każde jego wystąpienie

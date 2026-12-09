@@ -105,61 +105,63 @@ class PaletteTest(unittest.TestCase):
         for width, height, size, _ in self.MEASURED:
             self.assertAlmostEqual(timing.palette_size(width, height), size, delta=1, msg=(width, height))
 
+    CELLS = [(row, number) for _, row, number in timing.DEFAULT_COLOURS]
+
     def test_every_colour_lands_on_its_cell_in_every_measured_window(self):
         # cele odczytane z pomiaru: środek komórki (rząd, numer) = x_ref * bok / 397, górna krawędź + (y_ref - 350) * bok / 397
         for width, height, size, top in self.MEASURED:
             scale = size / 397
             expected = []
-            for row, number in timing.PALETTE_LADDER:
+            for row, number in self.CELLS:
                 count = 13 - abs(row - 6)
                 expected.append((scale * (198 + (number - (count - 1) / 2) * 27.4), top + scale * (48.3 + 20.6 * row)))
-            for (x, y), (ex, ey) in zip(timing.palette_points(width, height), expected):
+            for (x, y), (ex, ey) in zip(timing.palette_points(width, height, self.CELLS), expected):
                 self.assertAlmostEqual(x, ex, delta=1.5, msg=(width, height))
                 self.assertAlmostEqual(y, ey, delta=1.5, msg=(width, height))
 
     def test_red_cell_in_the_maximized_window_is_where_the_screenshot_shows_it(self):
-        x, y = timing.palette_points(1920, 1009)[0]  # czerwony, rząd 6 numer 10
+        x, y = timing.palette_points(1920, 1009, [(6, 10)])[0]  # czerwony, rząd 6 numer 10
         self.assertAlmostEqual(x, 307.6, delta=1.5)
         self.assertAlmostEqual(y, 522.0 - 0, delta=1.5)
 
-    def test_there_is_one_cell_and_one_name_per_colour(self):
-        self.assertEqual(len(timing.PALETTE_LADDER), len(timing.PALETTE_NAMES))
-        self.assertEqual(len(set(timing.PALETTE_LADDER)), len(timing.PALETTE_LADDER))
-        for row, number in timing.PALETTE_LADDER:
-            self.assertTrue(0 <= row <= 12 and 0 <= number < 13 - abs(row - 6))
+    def test_the_picture_of_the_palette_has_a_colour_for_every_cell_and_red_is_red(self):
+        for row in range(13):
+            self.assertEqual(len(timing.PALETTE_COLOURS[row]), 13 - abs(row - 6))
+        self.assertEqual(timing.PALETTE_COLOURS[6][10], "#ff0000")
+        self.assertEqual(timing.PALETTE_COLOURS[3][3], "#01fe00")
 
 
-class SpeedClassTest(unittest.TestCase):
-    def test_fastest_is_the_first_colour_and_slowest_the_last(self):
-        last = len(timing.PALETTE_LADDER) - 1
-        self.assertEqual(timing.speed_class(6, 6, 78, len(timing.PALETTE_LADDER)), 0)
-        self.assertEqual(timing.speed_class(78, 6, 78, len(timing.PALETTE_LADDER)), last)
+class PaintColoursTest(unittest.TestCase):
+    TABLE = ((10, 6, 10), (25, 6, 0), (None, 5, 10))
 
-    def test_scale_is_logarithmic(self):
-        # geometryczny środek 6..96 to 24: równo w połowie klas
-        self.assertEqual(timing.speed_class(24, 6, 96, 9), 4)
+    def test_a_delay_takes_the_first_row_whose_limit_it_does_not_pass(self):
+        self.assertEqual([timing.colour_row(v, self.TABLE) for v in (5, 10, 11, 25, 26, 1000)], [0, 0, 1, 1, 2, 2])
 
-    def test_equal_values_get_the_first_colour(self):
-        self.assertEqual(timing.speed_class(50, 50, 50, 9), 0)
+    def test_groups_are_in_table_order_and_hold_every_cell_once(self):
+        chain = [timing.Cell(v, None) for v in (50, 8, 30, 50, 8)]
+        self.assertEqual(timing.paint_groups(chain, self.TABLE), [(0, [1, 4]), (2, [0, 2, 3])])
 
-    def test_slower_never_gets_an_earlier_colour(self):
-        classes = [timing.speed_class(v, 5, 1000, 9) for v in range(5, 1001)]
-        self.assertEqual(classes, sorted(classes))
-
-
-class PaintGroupsTest(unittest.TestCase):
-    def test_groups_from_the_fastest_class_with_every_cell_once(self):
-        chain = [timing.Cell(v, None) for v in (50, 100, 50, 50, 100)]
-        groups = timing.paint_groups(chain)
-        self.assertEqual(groups, [(0, [0, 2, 3]), (len(timing.PALETTE_LADDER) - 1, [1, 4])])
-
-    def test_one_value_means_one_group(self):
-        chain = [timing.Cell(50, None)] * 3
-        self.assertEqual(timing.paint_groups(chain), [(0, [0, 1, 2])])
+    def test_the_same_time_has_the_same_colour_in_every_song(self):
+        quick = [timing.Cell(v, None) for v in (5, 25)]
+        slow = [timing.Cell(v, None) for v in (25, 900)]
+        self.assertIn((2, [1]), timing.paint_groups(quick))   # 0,25 s: the third colour
+        self.assertIn((2, [0]), timing.paint_groups(slow))
 
     def test_paint_time(self):
         # grupa: klik w paletę i w każdy delay po 3 klatki, plus 2 klatki czekania po kliku w paletę
         self.assertAlmostEqual(timing.paint_seconds([(0, [0, 1])], 0.1), 3 * 0.3 + 0.2)
+
+    def test_the_default_table_is_valid_and_has_nine_colours(self):
+        self.assertTrue(timing.valid_colours(timing.DEFAULT_COLOURS))
+        self.assertEqual(len(timing.DEFAULT_COLOURS), 9)
+
+    def test_a_table_must_rise_use_real_palette_cells_and_end_open(self):
+        self.assertTrue(timing.valid_colours([[10, 6, 10], [None, 5, 10]]))
+        for bad in ([[20, 6, 10], [10, 5, 10], [None, 5, 10]],   # limits do not rise
+                    [[10, 0, 7], [None, 5, 10]],                  # row 0 has cells 0..6
+                    [[10, 6, 10], [20, 5, 10]],                   # the last row has no limit
+                    [[10, 6, 10], [None, 5, 10, 1]], [], "x", None):
+            self.assertFalse(timing.valid_colours(bad), bad)
 
 
 class Tool6GroupsTest(unittest.TestCase):

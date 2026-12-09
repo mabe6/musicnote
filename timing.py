@@ -231,9 +231,43 @@ def tool_gui_points(width, height):
     return (2 + 0.075 * width, TOPBAR_INSET + 0.14 * area), (148.0, TOPBAR_INSET + 0.2 * area + 170)
 
 
-# Komórki palety narzędzia 3 (rząd, numer w rzędzie) od czerwonego (najszybszy delay) do purpury (najwolniejszy).
-PALETTE_LADDER = ((6, 10), (6, 0), (6, 1), (3, 3), (2, 3), (2, 6), (2, 7), (3, 8), (5, 10))
-PALETTE_NAMES = ("red", "orange", "yellow", "green", "cyan", "blue", "dark blue", "violet", "purple")
+# Tabela kolorów narzędzia 3: (górna granica czasu delaya w setnych s, rząd palety, numer w rzędzie); ostatni wiersz
+# ma granicę None (wszystko wolniejsze). Ten sam czas ma ten sam kolor w każdej piosence; granice to wybór, nie pomiar.
+# Domyślnie od czerwonego (najszybszy) przez pomarańczowy, żółty, zielony, cyjan, niebieski średni, niebieski, fiolet do purpury.
+DEFAULT_COLOURS = ((10, 6, 10), (15, 6, 0), (25, 6, 1), (40, 3, 3), (60, 2, 3), (100, 2, 6), (200, 2, 7), (500, 3, 8),
+                   (None, 5, 10))
+
+# Kolor każdej komórki palety (rząd 0..12, numer w rzędzie), odczytany ze zrzutu okna 1920 x 1009: tylko do rysowania wyboru.
+PALETTE_COLOURS = tuple(tuple("#" + c for c in row.split()) for row in (
+    "2a472e 516d53 008e9a 1b2934 2154b9 0010b0 0010b0",
+    "32661f 2b7f47 13edd3 5b5d69 527cae 335882 102adc 3d1585",
+    "437b18 378e40 5c9a4b 00ffff 74869d 6e99ca 0d69ac 0000ff 592259",
+    "2f7f22 50964c 818d64 01fe00 9ff3e9 9fa1ac 0989cf 8c5b9f 6225d1 7b007b",
+    "848c7d 819869 8baa84 b9c3b0 afddff 9fadc0 04afec b480ff a75e9b 7b2f7b 6b327c",
+    "c5b145 a9b748 96bc80 a9bc98 dfdedd cacbd1 80bbdb b1a7ff ff66cc ff00bf aa00aa 970000",
+    "f5a216 faee0b a4be88 b1e3a4 ccfeca e5e4df b4d2e4 98c2db ff98dc ff5959 ff0000 c4281c 750000",
+    "ebac3c f4c633 f7d66d fde88c fffecb e7e7ec c7d4e4 e0b2d0 d490bd be6862 a34b4b 562424",
+    "d67341 da8341 efe5c4 fdf2ba f8f8f8 f2f3f3 e8bac8 ffc9c9 ff9494 965555 8f4c2a",
+    "ae5807 e29a41 d4bd95 e2dbbb edeaea e9dada ffcc99 eab892 da867a 883e3e",
+    "6f412a bc9a5d c7ac77 cabfa3 bbb3b2 cdcdcd d7c59a cc8e69 7c5c46",
+    "70594c a1834f 957977 958988 aba89e af9483 966766 a05f35",
+    "584337 7f683f 635f62 a3a2a5 69665c 5a4c42 6a3909"))
+
+
+def valid_colours(table):
+    """Czy tabela kolorów jest używalna: wiersze (granica, rząd, numer), granice rosnące, ostatni wiersz bez granicy."""
+    try:
+        rows = [tuple(row) for row in table]
+    except TypeError:
+        return False
+    if not rows or isinstance(table, str) or any(len(row) != 3 for row in rows):
+        return False
+    limits = [row[0] for row in rows]
+    cells_ok = all(type(r) is int and type(n) is int and 0 <= r <= 12 and 0 <= n < 13 - abs(r - 6)
+                   for _, r, n in rows)
+    limits_ok = (limits[-1] is None and all(type(v) is int and v > 0 for v in limits[:-1])
+                 and all(a < b for a, b in zip(limits[:-2], limits[1:-1])))
+    return cells_ok and limits_ok
 
 
 def palette_size(width, height):
@@ -241,8 +275,8 @@ def palette_size(width, height):
     return max(266.0, min(0.2 * width + 16.2, 0.4 * height - 7))
 
 
-def palette_points(width, height):
-    """Środki komórek PALETTE_LADDER (px od lewego górnego rogu okna gry).
+def palette_points(width, height, cells):
+    """Środki komórek palety (rząd, numer) w px od lewego górnego rogu okna gry.
 
     Panel stoi przy lewej krawędzi, jego środek pionowy to 0,6 H - 57,5; siatka sześciokątna ma 13 rzędów po 7..13..7
     komórek, wyśrodkowanych poziomo. Wymiary siatki zmierzone przy boku 397 px (okno 1920 x 1009), reszta proporcjonalnie.
@@ -251,26 +285,22 @@ def palette_points(width, height):
     scale = size / 397
     top = 0.6 * height - 57.5 - (size - 1) / 2
     points = []
-    for row, number in PALETTE_LADDER:
+    for row, number in cells:
         count = 13 - abs(row - 6)
         points.append((scale * (198 + (number - (count - 1) / 2) * 27.4), top + scale * (48.3 + 20.6 * row)))
     return points
 
 
-def speed_class(value_cs, low_cs, high_cs, classes):
-    """Klasa prędkości 0..classes-1 w skali logarytmicznej czasu: 0 = najkrótszy delay piosenki."""
-    if high_cs <= low_cs:
-        return 0
-    return int(math.log(value_cs / low_cs) / math.log(high_cs / low_cs) * (classes - 1) + 0.5)
+def colour_row(value_cs, table):
+    """Numer wiersza tabeli kolorów dla delaya o tej wartości: pierwszy, którego granicy delay nie przekracza."""
+    return next(i for i, (limit, _, _) in enumerate(table) if limit is None or value_cs <= limit)
 
 
-def paint_groups(chain):
-    """[(klasa, [komórki])] od najszybszej klasy; klasy liczone z całego łańcucha, więc nie zmieniają się przy wznawianiu."""
-    values = [cell.value_cs for cell in chain]
-    low, high = min(values), max(values)
+def paint_groups(chain, table=DEFAULT_COLOURS):
+    """[(wiersz tabeli, [komórki])] w kolejności tabeli; kolor zależy tylko od czasu delaya, nie od piosenki."""
     groups = {}
-    for i, value in enumerate(values):
-        groups.setdefault(speed_class(value, low, high, len(PALETTE_LADDER)), []).append(i)
+    for i, cell in enumerate(chain):
+        groups.setdefault(colour_row(cell.value_cs, table), []).append(i)
     return sorted(groups.items())
 
 

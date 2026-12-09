@@ -117,6 +117,7 @@ class MacroTest(unittest.TestCase):
         musicnote.dirty_ack = None
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
+        musicnote.paint_table[:] = [list(row) for row in timing.DEFAULT_COLOURS]
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -684,17 +685,80 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(events, [])
         self.assertIn("1 to 3", musicnote.status_text)
 
-    # ---- Paint Delays (tool 3, colour = speed class) ----
-    def palette(self):
-        """Palette cells in a window of 800 x 600 at (0, 0): red (fastest) ... purple (slowest)."""
-        return [tuple(round(v) for v in p) for p in timing.palette_points(800, 600)]
+    # ---- Paint Delays (tool 3, colour = the delay's time, from the table) ----
+    def palette(self, *rows):
+        """Screen positions (window of 800 x 600 at (0, 0)) of the palette cells the table gives to these rows."""
+        cells = [(row, number) for _, row, number in musicnote.paint_table]
+        points = [tuple(round(v) for v in p) for p in timing.palette_points(800, 600, cells)]
+        return [points[row] for row in rows]
 
-    def test_paint_delays_picks_each_colour_then_clicks_the_delays_of_its_class(self):
-        red, *_, purple = self.palette()
+    def test_paint_delays_picks_each_colour_then_clicks_the_delays_of_its_time(self):
+        half, one = self.palette(4, 5)  # the default table: up to 0.60 s is the 5th colour, up to 1.00 s the 6th
         musicnote.paint_delays_thread(self.settings)
         # the test song has 0.5 s, 0.5 s and 1.0 s delays
-        self.assertEqual(self.inputs(), [("click", red), ("click", CELLS[0]), ("click", CELLS[1]),
-                                         ("click", purple), ("click", CELLS[2])])
+        self.assertEqual(self.inputs(), [("click", half), ("click", CELLS[0]), ("click", CELLS[1]),
+                                         ("click", one), ("click", CELLS[2])])
+
+    def test_paint_delays_follow_the_table_when_the_player_edits_a_colour_and_a_limit(self):
+        self.assertTrue(musicnote.set_paint_cell(4, 0, 0))
+        half, one = self.palette(4, 5)
+        self.assertEqual(half, tuple(round(v) for v in timing.palette_points(800, 600, [(0, 0)])[0]))
+        musicnote.paint_delays_thread(self.settings)
+        self.assertEqual(self.clicks()[:3], [half, CELLS[0], CELLS[1]])
+        events.clear()
+        self.assertTrue(musicnote.set_paint_limit(4, "0,45"))  # 0.5 s is now past the 5th colour: one group of three
+        self.assertEqual(musicnote.paint_table[4][0], 45)
+        musicnote.paint_delays_thread(self.settings)
+        self.assertEqual(self.clicks(), [one, CELLS[0], CELLS[1], CELLS[2]])
+
+    def test_a_limit_must_stay_between_its_neighbours_and_the_last_colour_has_none(self):
+        before = [list(row) for row in musicnote.paint_table]
+        self.assertFalse(musicnote.set_paint_limit(4, "0.1"))   # below the 4th colour's 0.40 s
+        self.assertFalse(musicnote.set_paint_limit(4, "5"))     # above the 6th colour's 1.00 s
+        self.assertFalse(musicnote.set_paint_limit(4, "x"))
+        self.assertFalse(musicnote.set_paint_limit(8, "9"))     # the last colour is for everything slower
+        self.assertEqual(musicnote.paint_table, before)
+        self.assertIn("between", self.output())
+
+    def test_changed_colours_are_saved_and_come_back_after_a_restart(self):
+        musicnote.set_paint_cell(2, 12, 0)
+        musicnote.set_paint_limit(2, "0.3")
+        musicnote.save_all()
+        musicnote.paint_table[:] = [list(row) for row in timing.DEFAULT_COLOURS]
+        musicnote.restore_state()
+        self.assertEqual(musicnote.paint_table[2], [30, 12, 0])
+
+    def test_a_damaged_saved_table_falls_back_to_the_default(self):
+        musicnote.saved["settings"]["paint_colours"] = [[20, 6, 10], [10, 5, 10], [None, 5, 10]]
+        musicnote.checkpoint.save_state(musicnote.STATE_PATH, musicnote.saved)
+        musicnote.restore_state()
+        self.assertEqual(musicnote.paint_table, [list(row) for row in timing.DEFAULT_COLOURS])
+
+    def test_new_colours_make_the_painting_pending_again(self):
+        musicnote.job_var.set("paint")
+        self.press_f6()
+        self.assertIn("done", musicnote.paint_progress_var.get())
+        musicnote.set_paint_cell(4, 0, 0)
+        self.assertIn("3 delays", musicnote.paint_progress_var.get())
+
+    def test_colours_cannot_be_changed_during_a_run(self):
+        musicnote.is_running = True
+        self.assertFalse(musicnote.set_paint_cell(4, 0, 0))
+        self.assertFalse(musicnote.set_paint_limit(4, "0.55"))
+        self.assertEqual(musicnote.paint_table, [list(row) for row in timing.DEFAULT_COLOURS])
+
+    def test_the_colour_window_shows_the_table_and_a_click_on_the_palette_sets_the_chosen_colour(self):
+        musicnote.open_colour_editor()
+        self.assertEqual([var.get() for var in musicnote.colour_limit_vars][:3], ["0.10", "0.15", "0.25"])
+        self.assertEqual(musicnote.colour_limit_vars[-1].get(), "")
+        musicnote.select_paint_row(3)
+        musicnote.pick_palette_cell(6, 6)
+        self.assertEqual(musicnote.paint_table[3][1:], [6, 6])
+        self.assertEqual(musicnote.colour_boxes[3].cget("bg"), timing.PALETTE_COLOURS[6][6])
+        musicnote.colour_limit_vars[3].set("0.45")
+        musicnote.commit_paint_limit(3)
+        self.assertEqual(musicnote.paint_table[3][0], 45)
+        musicnote.colour_window.destroy()
 
     def test_paint_delays_with_open_tool_equips_tool_3_and_puts_it_away(self):
         self.settings["open_tool"] = True
@@ -704,8 +768,8 @@ class MacroTest(unittest.TestCase):
 
     def test_paint_delays_says_which_colour_means_which_time(self):
         musicnote.paint_delays_thread(self.settings)
-        self.assertIn("red: 0.50 s, 2 delays", self.output())
-        self.assertIn("purple: 1.00 s, 1 delays", self.output())
+        self.assertIn("colour 5 (up to 0.60 s): 0.50 s, 2 delays", self.output())
+        self.assertIn("colour 6 (up to 1.00 s): 1.00 s, 1 delays", self.output())
 
     def test_paint_button_selects_the_job_and_f6_starts_it(self):
         musicnote.job_var.set("")
@@ -721,16 +785,16 @@ class MacroTest(unittest.TestCase):
         self.assertIn("done", musicnote.paint_progress_var.get())
 
     def test_paused_paint_delays_continues_with_the_next_colour(self):
-        red, *_, purple = self.palette()
+        half, one = self.palette(4, 5)
         musicnote.job_var.set("paint")
         self.stop_after_clicks(1, lambda: musicnote.toggle_run(self.window))
         self.press_f6()
-        self.assertEqual(self.clicks(), [red, CELLS[0], CELLS[1]])  # the colour group in progress is finished
+        self.assertEqual(self.clicks(), [half, CELLS[0], CELLS[1]])  # the colour group in progress is finished
         self.assertIn("2/3 delays painted", musicnote.paint_progress_var.get())
         musicnote._send_input_mouse = self.mouse
         events.clear()
         self.press_f6()
-        self.assertEqual(self.clicks(), [purple, CELLS[2]])
+        self.assertEqual(self.clicks(), [one, CELLS[2]])
 
     # ---- Fix one delay ----
     def fix(self, number):
@@ -756,6 +820,56 @@ class MacroTest(unittest.TestCase):
         c0, c1, _ = CELLS
         self.assertEqual(self.clicks(), [c0, UNBIND, c0, c1, c0, (10, 500), c0, (20, 500)])
         self.assertIn("start button", self.output())
+
+    # ---- Clear Song: Unbind block on every note ----
+    def test_clear_song_clicks_every_used_note_then_unbind_block(self):
+        musicnote.clear_btn.invoke()
+        self.assertEqual(events, [])  # only selected: F6 starts it
+        self.assertEqual(str(musicnote.clear_btn.cget("bg")), SELECTED_BG)
+        self.press_f6()
+        self.assertEqual(self.clicks(), [(10, 500), UNBIND, (20, 500), UNBIND])
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("Song cleared", self.output())
+
+    def test_clear_song_waits_like_make_song_for_the_connections_it_removes(self):
+        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0)
+        waits = []
+        musicnote.guard.wait = lambda s: waits.append(s) if s >= 1.0 else None
+        musicnote.clear_song_thread(self.settings)
+        # F#0 has 3 connections, C#7 has 1; 4 are in the build before the first Unbind, 1 before the second
+        self.assertAlmostEqual(waits[0], 1.0 + 3 * 0.1 + 4 * 0.01)
+        self.assertAlmostEqual(waits[1], 1.0 + 1 * 0.1 + 1 * 0.01)
+
+    def test_after_clear_song_make_song_starts_from_nothing_without_asking(self):
+        self.press_f6()  # the song is built
+        self.assertEqual(self.build_progress(), (2, False))
+        events.clear()
+        musicnote.clear_btn.invoke()
+        self.press_f6()
+        self.assertIsNone(self.build_progress())
+
+    def test_clear_song_cut_off_keeps_the_build_progress_and_says_what_to_do(self):
+        self.press_f6()
+        events.clear()
+        musicnote._send_input_mouse = self.mouse
+        musicnote.clear_btn.invoke()
+        self.stop_after_clicks(1, musicnote.stop_event.set)
+        self.press_f6()
+        self.assertIn("press 4 twice", self.output())
+        self.assertEqual(self.build_progress(), (2, False))
+
+    def test_clear_song_paused_between_notes_can_simply_be_started_again(self):
+        musicnote.clear_btn.invoke()
+        self.stop_after_clicks(2, lambda: musicnote.toggle_run(self.window))
+        self.press_f6()
+        self.assertEqual(self.clicks(), [(10, 500), UNBIND])
+        self.assertIn("safe to repeat", self.output())
+
+    def test_clear_song_says_which_note_capture_is_missing(self):
+        musicnote.note_positions["C#7"] = []
+        musicnote.clear_btn.invoke()
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.assertIn("C#7", musicnote.status_text)
 
     # ---- repeated fragments (option) ----
     def repeating_song(self):
