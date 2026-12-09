@@ -152,8 +152,7 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   komórkę palety, potem klik w każdy delay tej klasy (klik z narzędziem 3 maluje blok; sprawdzone w grze na delayu 3).
   Bez pisania RGB i bez sprawdzania obrazu: tylko gotowa paleta (kod malarza do typowania RGB zbędny przy 9 kolorach).
 - Kolor zależy od CZASU delaya: KAŻDY RÓŻNY CZAS MA WŁASNY KOLOR (decyzja użytkownika 2026-12-10: "nikt nie chce mieć tych
-  samych delays z innymi czasami w jeden kolor"; wcześniejsza tabela granic czasu "do 0,10 s ..." usunięta razem z
-  edytorem i zapisem settings["paint_colours"]; stary zapis jest ignorowany). Delaye o czasach 0,10 i 0,11 s dostają dwa
+  samych delays z innymi czasami w jeden kolor"; wcześniejsza tabela granic czasu "do 0,10 s ..." usunięta). Delaye o czasach 0,10 i 0,11 s dostają dwa
   kolory, choć to ten sam odstęp w nutach, bo zaokrąglenie do setnych daje obie wartości: to normalne i zostaje
   (patrz "Narzut gry": piosenki nie zmieniamy, żeby było mniej kolorów).
   timing.paint_groups(chain) = [(czas w setnych, [komórki])] od najszybszego; timing.time_colours(czasy) daje każdemu
@@ -162,8 +161,11 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   przydziela je od najszybszego do najwolniejszego w kolejności tęczy (czerwony, pomarańczowy, żółty, zielony, cyjan,
   niebieski, fiolet, róż; szarości na końcu). Ten sam czas w innej piosence może dostać inny kolor (zależy od liczby czasów).
   Piosenka użytkownika: 16 czasów, najmniejsza różnica kolorów dE 35 (test: do 16 czasów min dE >= 20). Paleta ma 127
-  komórek (13 rzędów po 7...13...7); powyżej 127 czasów kolory się powtarzają. Okno "Colours..." tylko pokazuje listę:
-  próbka koloru, czas, liczba delayów; nic się w nim nie ustawia. Postęp i wznawianie jak Set Delays (po kolorze), zawsze
+  komórek (13 rzędów po 7...13...7); powyżej 127 czasów kolory się powtarzają. Okno "Colours...": lista (próbka koloru, czas, liczba
+  delayów) i obrazek palety; klik w wiersz, potem w kolor palety zmienia kolor TEGO czasu (prośba użytkownika 2026-12-10: "jak w
+  grze"), "Default colours" czyści wybory. Wybory to słownik czas -> komórka (colour_choice), zapisany w
+  settings["paint_colours"] (zapis w starym formacie tabeli albo z komórką spoza palety jest ignorowany); pozostałe czasy
+  dostają kolory automatyczne spoza wybranych (time_colours(czasy, wybrane)); zmiana unieważnia postęp malowania (id planu). Postęp i wznawianie jak Set Delays (po kolorze), zawsze
   od delaya 1; log malowania: "colour N: 0.50 s, 2 delays".
 - Panel palety (pomiar w grze na 17 rozmiarach okna, 139 z 139 komórek trafionych; współrzędne w kliencie okna gry):
   kwadrat przy lewej krawędzi, bok = max(266, min(0,2·W + 16,2, 0,4·H − 7)), środek pionowy = 0,6·H − 57,5.

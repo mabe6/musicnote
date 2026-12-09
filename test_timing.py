@@ -164,6 +164,16 @@ class PaintColoursTest(unittest.TestCase):
     def test_more_times_than_palette_cells_still_get_a_colour_each(self):
         self.assertEqual(len(timing.time_colours(list(range(200)))), 200)
 
+    def test_a_colour_the_player_chose_is_kept_and_the_other_times_keep_clear_of_it(self):
+        mine = (6, 6)
+        cells = timing.time_colours([10, 20, 30, 40], {20: mine})
+        self.assertEqual(cells[1], mine)
+        self.assertEqual(len(set(cells)), 4)
+        rest = [timing.PALETTE_COLOURS[r][n] for r, n in cells[:1] + cells[2:]]
+        self.assertEqual(timing.hue_order(rest), rest)   # the times left to the program stay in rainbow order
+
+    def test_a_chosen_colour_of_a_time_the_song_does_not_have_changes_nothing(self):
+        self.assertEqual(timing.time_colours([10, 20], {99: (6, 6)}), timing.time_colours([10, 20]))
     def test_without_times_there_are_no_colours(self):
         self.assertEqual(timing.time_colours([]), [])
 

@@ -115,6 +115,7 @@ class MacroTest(unittest.TestCase):
         musicnote.status_text = ""
         musicnote.is_running = False
         musicnote.dirty_ack = None
+        musicnote.colour_choice.clear()
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
         musicnote.skew_x_var.set(0.0)
@@ -687,7 +688,7 @@ class MacroTest(unittest.TestCase):
     # ---- Paint Delays (tool 3, every delay time has its own colour) ----
     def palette(self):
         """Screen positions (window of 800 x 600 at (0, 0)) of the colours of the test song's delay times."""
-        cells = timing.time_colours([value for value, _ in timing.paint_groups(musicnote.chain)])
+        cells = timing.time_colours([value for value, _ in timing.paint_groups(musicnote.chain)], musicnote.colour_choice)
         return [tuple(round(v) for v in p) for p in timing.palette_points(800, 600, cells)]
 
     def test_paint_delays_picks_each_times_colour_then_clicks_the_delays_of_that_time(self):
@@ -720,6 +721,46 @@ class MacroTest(unittest.TestCase):
         self.addCleanup(musicnote.colour_window.destroy)
         self.assertIn("Load a song", musicnote.colour_list.get("1.0", "end"))
 
+    def test_a_colour_picked_in_the_window_is_used_by_paint_delays_and_shown_in_the_list(self):
+        musicnote.show_colours()
+        self.addCleanup(musicnote.colour_window.destroy)
+        musicnote.select_colour_time(1)          # the 1.00 s row
+        musicnote.pick_palette_cell(0, 0)        # the first cell of the palette's top row
+        self.assertEqual(musicnote.colour_choice, {100: (0, 0)})
+        self.assertEqual(musicnote.colour_list.tag_cget("c1", "background"), timing.PALETTE_COLOURS[0][0])
+        half, one = self.palette()
+        self.assertEqual(one, tuple(round(v) for v in timing.palette_points(800, 600, [(0, 0)])[0]))
+        musicnote.paint_delays_thread(self.settings)
+        self.assertEqual(self.clicks()[3], one)
+
+    def test_picked_colours_are_saved_and_a_damaged_save_is_ignored(self):
+        musicnote.set_time_colour(100, 0, 0)
+        musicnote.save_all()
+        musicnote.colour_choice.clear()
+        musicnote.restore_state()
+        self.assertEqual(musicnote.colour_choice, {100: (0, 0)})
+        musicnote.saved["settings"]["paint_colours"] = [[20, 6, 10], [None, 5, 10]]   # the old table of limits
+        musicnote.checkpoint.save_state(musicnote.STATE_PATH, musicnote.saved)
+        musicnote.restore_state()
+        self.assertEqual(musicnote.colour_choice, {})
+        musicnote.saved["settings"]["paint_colours"] = {"100": [9, 9], "x": [0, 0], "50": [0, 99]}  # off the palette
+        musicnote.checkpoint.save_state(musicnote.STATE_PATH, musicnote.saved)
+        musicnote.restore_state()
+        self.assertEqual(musicnote.colour_choice, {})
+
+    def test_a_new_colour_makes_the_painting_pending_again_and_default_colours_take_it_back(self):
+        musicnote.job_var.set("paint")
+        self.press_f6()
+        self.assertIn("done", musicnote.paint_progress_var.get())
+        musicnote.set_time_colour(50, 0, 0)
+        self.assertIn("3 delays", musicnote.paint_progress_var.get())
+        musicnote.reset_time_colours()
+        self.assertEqual(musicnote.colour_choice, {})
+
+    def test_colours_cannot_be_changed_during_a_run(self):
+        musicnote.is_running = True
+        self.assertFalse(musicnote.set_time_colour(50, 0, 0))
+        self.assertEqual(musicnote.colour_choice, {})
     def test_the_colour_window_belongs_to_the_macro_window_so_it_stays_above_it(self):
         musicnote.always_on_top_var.set(True)
         musicnote.set_always_on_top()  # a topmost macro window hides every ordinary window opened after it

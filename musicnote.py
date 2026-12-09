@@ -575,33 +575,78 @@ def tool_gui_points():
     left, top, right, bottom = bounds
     return tuple((round(left + x), round(top + y)) for x, y in timing.tool_gui_points(right - left, bottom - top))
 
+def paint_cells():
+    """Palette cell (row, number) of every paint group of the song: the player's choice, else the automatic one."""
+    return timing.time_colours([value for value, _ in timing.paint_groups(chain)], colour_choice)
+
 def palette_points():
     """Screen positions of the palette colour of every paint group (tool 3), worked out from the Roblox window."""
     left, top, right, bottom = saved["window_bounds"]
-    cells = timing.time_colours([value for value, _ in timing.paint_groups(chain)])
-    return [(round(left + x), round(top + y)) for x, y in timing.palette_points(right - left, bottom - top, cells)]
+    return [(round(left + x), round(top + y))
+            for x, y in timing.palette_points(right - left, bottom - top, paint_cells())]
 
 # ---------------- Paint colours: every delay time has its own colour ----------------
+colour_choice = {}   # {delay time in cs: (palette row, number)} chosen by the player; the other times are automatic
 colour_window = None
 colour_list = None   # the Text of the window: one line per delay time of the song
+colour_selected = 0  # the line a click on the palette gives its colour to
+
+def valid_colour_choice(choice):
+    """True for a {time: [row, number]} dict whose cells all lie on the palette (a saved file may be damaged)."""
+    return isinstance(choice, dict) and all(
+        str(time).isdigit() and isinstance(cell, list) and len(cell) == 2 and all(isinstance(v, int) for v in cell)
+        and 0 <= cell[0] < len(timing.PALETTE_COLOURS) and 0 <= cell[1] < len(timing.PALETTE_COLOURS[cell[0]])
+        for time, cell in choice.items())
+
+def set_time_colour(value_cs, row, number):
+    """Give the delays of this time another palette colour. False when a run is going."""
+    if _warn_if_run_active("change the colours"):
+        return False
+    colour_choice[value_cs] = (row, number)
+    _colours_changed()
+    return True
+
+def reset_time_colours():
+    if _warn_if_run_active("change the colours"):
+        return
+    colour_choice.clear()
+    _colours_changed()
+
+def _colours_changed():
+    schedule_save()
+    refresh_progress()  # new colours: the painting is pending again
+    refresh_colour_window()
+
+def select_colour_time(index):
+    global colour_selected
+    colour_selected = index
+    refresh_colour_window()
+
+def pick_palette_cell(row, number):
+    groups = timing.paint_groups(chain)
+    if colour_selected < len(groups):
+        set_time_colour(groups[colour_selected][0], row, number)
 
 def refresh_colour_window():
-    """List the delay times of the loaded song, each with the colour Paint Delays gives it (picked automatically)."""
+    """List the delay times of the loaded song, each with the colour Paint Delays gives it."""
     if colour_window is None or not colour_window.winfo_exists():
         return
     groups = timing.paint_groups(chain)
+    selected = min(colour_selected, max(0, len(groups) - 1))
     colour_list.config(state="normal")
     colour_list.delete("1.0", "end")
-    for n, ((value, cells), (row, number)) in enumerate(zip(groups, timing.time_colours([v for v, _ in groups]))):
+    for n, ((value, cells), (row, number)) in enumerate(zip(groups, paint_cells())):
         colour_list.tag_config(f"c{n}", background=timing.PALETTE_COLOURS[row][number])
         colour_list.insert("end", "       ", f"c{n}")  # the swatch
-        colour_list.insert("end", f"   {value / 100:.2f} s   {len(cells)} delay{'' if len(cells) == 1 else 's'}\n")
+        colour_list.insert("end", f"   {value / 100:.2f} s   {len(cells)} delay{'' if len(cells) == 1 else 's'}\n",
+                           "selected" if n == selected else "")
+    colour_list.tag_config("selected", background="#cfe3ff")
     if not groups:
         colour_list.insert("end", "Load a song to see its delay times here.")
     colour_list.config(state="disabled")
 
 def show_colours():
-    """Window listing the delay times of the song and the colour each one gets when painted."""
+    """Window with the delay times of the song, the colour each gets when painted, and the palette to change one."""
     global colour_window, colour_list
     if colour_window is not None and colour_window.winfo_exists():
         colour_window.lift()
@@ -610,15 +655,27 @@ def show_colours():
     window.title("Delay colours")
     window.transient(root)  # an owned window stays above the macro window, also when that one is always on top
     window.geometry(f"+{root.winfo_rootx() + 30}+{root.winfo_rooty() + 30}")
-    tk.Label(window, justify="left", text="Paint Delays gives every delay time its own colour,\n"
-             "picked to look as different as possible (fast = red ... slow = violet).").pack(anchor="w", padx=8, pady=6)
+    tk.Label(window, justify="left", text="Paint Delays gives every delay time its own colour, picked to look as "
+             "different as possible\n(fast = red ... slow = violet). To change one: click its line, then a colour "
+             "in the palette.").pack(anchor="w", padx=8, pady=6)
     body = tk.Frame(window)
-    body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+    body.pack(fill="both", expand=True, padx=8, pady=(0, 4))
     colour_list = tk.Text(body, width=34, height=16, state="disabled", cursor="arrow")
     scroll = tk.Scrollbar(body, command=colour_list.yview)
     colour_list.config(yscrollcommand=scroll.set)
-    scroll.pack(side="right", fill="y")
+    scroll.pack(side="left", fill="y")
     colour_list.pack(side="left", fill="both", expand=True)
+    colour_list.bind("<Button-1>", lambda e: select_colour_time(int(colour_list.index(f"@{e.x},{e.y}").split(".")[0]) - 1)
+                     or "break")
+    canvas = tk.Canvas(body, width=330, height=290, highlightthickness=0)
+    canvas.pack(side="left", padx=(12, 0))
+    for row, colours in enumerate(timing.PALETTE_COLOURS):
+        for number, colour in enumerate(colours):
+            x = 165 + (number - (len(colours) - 1) / 2) * 24.0
+            y = 22 + row * 20.6 * 0.95
+            item = canvas.create_oval(x - 11, y - 9, x + 11, y + 9, fill=colour, outline="#444")
+            canvas.tag_bind(item, "<Button-1>", lambda e, r=row, n=number: pick_palette_cell(r, n))
+    tk.Button(window, text="Default colours", command=reset_time_colours).pack(pady=6)
     refresh_colour_window()
 # ---------------- Progress and time left ----------------
 def _estimate(part, todo):
@@ -640,7 +697,7 @@ def _delays_plan(first):
 
 def _paint_plan():
     """Paint Delays: colour groups, plan id and how many groups are painted."""
-    plan_id = checkpoint.fingerprint((chain, "paint"))
+    plan_id = checkpoint.fingerprint((chain, "paint", paint_cells()))
     entry = saved["progress"].get("paint")
     return timing.paint_groups(chain), plan_id, (entry["done"] if entry and entry["id"] == plan_id else 0)
 
@@ -758,7 +815,7 @@ def flush_save():
 
 def save_all():
     """Write points, settings and progress to state.json (Tk thread)."""
-    settings = {}
+    settings = {"paint_colours": {str(time): list(cell) for time, cell in colour_choice.items()}}
     for name, var in _saved_vars().items():
         try:
             settings[name] = var.get()
@@ -804,6 +861,10 @@ def restore_state():
     for name, var in _saved_vars().items():
         if name in saved["settings"]:
             var.set(saved["settings"][name])
+    saved_colours = saved["settings"].get("paint_colours")  # a damaged one must not cost the saved points
+    colour_choice.clear()
+    if valid_colour_choice(saved_colours):
+        colour_choice.update({int(time): tuple(cell) for time, cell in saved_colours.items()})
     set_always_on_top()
     show_advanced()
     if saved["song_path"]:

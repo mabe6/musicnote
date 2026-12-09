@@ -320,16 +320,21 @@ def _farthest_first():
 COLOUR_ORDER = _farthest_first()
 
 
-def time_colours(times):
+def time_colours(times, chosen=None):
     """Komórka palety (rząd, numer) dla każdego z różnych czasów delayów piosenki (rosnąco): każdy czas swój kolor.
 
-    Bierzemy tyle pierwszych komórek z COLOUR_ORDER, ile jest czasów (najbardziej różne od siebie), i dajemy je od
-    najszybszego do najwolniejszego w kolejności tęczy. Ten sam czas w innej piosence może dostać inny kolor.
+    `chosen` = {czas: komórka} wybrane przez gracza (czasy spoza piosenki nic nie zmieniają). Pozostałym czasom program
+    bierze tyle pierwszych komórek z COLOUR_ORDER (najbardziej różne od siebie, bez wybranych przez gracza) i daje je
+    od najszybszego do najwolniejszego w kolejności tęczy. Ten sam czas w innej piosence może dostać inny kolor.
     shortcut: powyżej 127 czasów kolory się powtarzają (paleta nie ma więcej), a pewnie nikt nie ma tylu czasów.
     """
-    cells = [COLOUR_ORDER[i % len(COLOUR_ORDER)] for i in range(len(times))]
-    return sorted(cells, key=lambda cell: _hue_key(PALETTE_COLOURS[cell[0]][cell[1]]))
-
+    chosen = {t: tuple(cell) for t, cell in (chosen or {}).items() if t in times}
+    pool = [cell for cell in COLOUR_ORDER if cell not in chosen.values()] or COLOUR_ORDER
+    free = [t for t in times if t not in chosen]
+    auto = sorted((pool[i % len(pool)] for i in range(len(free))),
+                  key=lambda cell: _hue_key(PALETTE_COLOURS[cell[0]][cell[1]]))
+    auto = dict(zip(free, auto))
+    return [chosen.get(t) or auto[t] for t in times]
 
 def paint_groups(chain):
     """[(czas w setnych s, [komórki])]: jedna grupa na każdy czas, od najszybszego."""
