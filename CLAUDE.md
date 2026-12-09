@@ -78,7 +78,7 @@ Set Delays i nowy ruch myszy / krótsze czekanie (0,1 s) jeszcze NIE sprawdzone 
 Make Song / Set Delays tylko WYBIERAJĄ zadanie (przycisk wciśnięty, "press F6 when ready"); F6 start / pauza,
 F7 stop albo anuluj wybór, F5 łapie punkt, F8 kropki i nazwane punkty; status nad grą.
 Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Niepotrzebne przyciski
-(Undo, Start over), odliczanie, ukryte menu i dźwięk po zakończeniu: nie chce.
+(Undo, Start over, Reset Points), odliczanie, ukryte menu i dźwięk po zakończeniu: nie chce.
 "Open tool" domyślnie wyłączone: narzędzie trzyma już użytkownik, makro nie klika 4 / 6 na starcie.
 Stan i log: %APPDATA%\BABFT Music Macro, ustawienia zapisywane od razu po zmianie
 (zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).

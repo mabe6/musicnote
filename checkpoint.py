@@ -39,7 +39,7 @@ def moved(saved_bounds, bounds):
     if old != new:
         raise ValueError(f"the Roblox window changed size since the points were captured "
                          f"({old[0]}x{old[1]} -> {new[0]}x{new[1]}). Restore its size, "
-                         "or press Reset Points and capture again.")
+                         "or capture the points again.")
     return bounds[0] - left, bounds[1] - top
 
 

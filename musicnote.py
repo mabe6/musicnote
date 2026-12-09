@@ -64,7 +64,7 @@ DEFAULT_BASE_WAIT_S = 0.1
 save_id = None        # pending save of changed settings
 
 stop_event = threading.Event()  # F7: stop now
-pause_event = threading.Event()  # F6: stop after the current batch / delay group
+pause_event = threading.Event()  # F6: stop after the current batch / delay value
 guard = None          # Guard of the running job: every wait and click goes through it
 
 # Active hotbar tool (1-9). Tracked so equip_tool() only presses a key when the tool actually changes.
@@ -921,7 +921,7 @@ def apply_delay_tool(settings, first=1):
         left = timing.delay_seconds(groups[n - 1:], frame_s, settings["value_wait_s"])
         _status(f"Set Delays  {have}/{count} delays  ·  ~{left:.0f} s left\nF6 pause  ·  F7 stop", sticky=True)
         started = time.perf_counter()
-        # Press 6 twice to deselect the previous group and re-arm the tool
+        # Press 6 twice to deselect the previous delays and re-arm the tool
         _press('6')
         _press('6')
 
@@ -1142,7 +1142,7 @@ def _problems(job):
         batches = timing.plan_batches(chain, notes_by_tick)
         # on a half-built song, continuing Make Song would then REMOVE what Fix connected
         if _number(next_batch_var) <= len(batches):
-            warnings.append(f'  ✗ Fix needs a finished build (built already? set "Start Make Song at '
+            warnings.append(f'  ✗ Fix needs a finished build (built already? set "Make Song from '
                             f'batch" to {len(batches) + 1})')
         if unbind_pos is None:
             warnings.append('  ✗ "Unbind All" button not captured (Advanced, then F5)')
@@ -1278,18 +1278,6 @@ for corner in CORNERS:
 delay_tool_btn = tk.Button(points_row, width=24, command=lambda: set_target(("ui", None)))
 delay_tool_btn.pack(side="left", padx=2)
 
-def reset_points():
-    if _warn_if_run_active("reset the points"):
-        return
-    if not messagebox.askyesno("Reset points", "Forget all captured points (corners, notes, "
-                               "Delay Timer UI, Unbind All)?", default="no", parent=root):
-        return
-    clear_points()
-    points_changed()
-    _log("All points reset.\n")
-
-tk.Button(points_row, text="Reset Points", command=reset_points).pack(side="left", padx=2)
-
 # Song and grid
 cols_var = tk.StringVar()
 rows_var = tk.StringVar()
@@ -1379,7 +1367,7 @@ button_bg = make_song_btn.cget("bg")
 # Advanced: pick the batch / delay number to start from, and the full table
 start_row = tk.Frame(advanced_frame)
 start_row.pack(fill="x", padx=6, pady=2)
-_spin(start_row, "Start Make Song at batch", next_batch_var, 100000, 1, from_=1)
+_spin(start_row, "Make Song from batch", next_batch_var, 100000, 1, from_=1)
 _spin(start_row, "Set Delays from delay", delays_from_var, 100000, 1, from_=1)
 tk.Button(start_row, text="Show delay table", command=show_table).pack(side="left", padx=16)
 
