@@ -30,9 +30,18 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
   połączeniach: spadki 10–40 FPS, akceptowalne.
 - Lag: klient zwalnia wraz z liczbą połączeń w budowie, serwer przy łączeniu wielu naraz.
 - Linie połączeń są niewidoczne/za gęste; brak weryfikacji obrazu i nie zakładaj jej.
-- Narzędzie 4 ma "Unbind" (odznacza) i "Unbind All": usuwa wszystko z zaznaczonego delaya (nuty i oba
-  połączenia łańcucha; potwierdzone przez użytkownika). Używa go tylko Fix; gdzie indziej nie dodawać bez pytania.
-  Potwierdzone przez użytkownika (2026-12-09): Unbind All od razu odznacza delay (Fix na tym polega).
+- Narzędzie 4: po zaznaczeniu delaya pojawia się przycisk "Unbind block" (lewy górny róg; bez zaznaczonego delaya
+  go nie ma). Usuwa wszystko z delaya (nuty i oba połączenia łańcucha) i od razu odznacza go (potwierdził użytkownik
+  2026-12-09). Używa go tylko Fix; gdzie indziej nie dodawać bez pytania.
+- Zaznaczenie czyści dwukrotne wciśnięcie klawisza narzędzia ("4" wyłącza, "4" włącza; sprawdzone w grze 2026-12-09).
+  Zaznaczony delay podświetla połączone z nim sąsiednie delaye. Wszystkie bloki mają prostokątny hitbox.
+- Roblox ignoruje klik bez wcześniejszego ruchu myszy (tak samo klik z narzędzia do sterowania komputerem): stąd skok + 1 px tam i z powrotem.
+- GUI narzędzi leży zawsze w tym samym miejscu i skaluje się z oknem (pomiar w grze na 6 rozmiarach okna, błąd < 1,5 px;
+  wzór w timing.tool_gui_points, test_timing.ToolGuiTest): "Unbind block" i "Select all" (niepotrzebny) to ten sam
+  prostokąt, szeroki na 15 % okna; przycisk i pole "Delay time" (panel pod nim, stały rozmiar, x = 148 px) mają
+  pozycję liniową od wysokości okna. Dlatego makro nie łapie już tych punktów. Sprawdzone tylko na tym komputerze
+  (Roblox, okno 984-1920 px szerokie); inny DPI lub układ GUI może to zmienić.
+- "Show visuals" (lewy bok): wyłącza linie połączeń; może zmniejszyć lag klienta, NIE sprawdzone.
 - Narzędzie 6: wartości 0,05–10 s, krok 0,01; poza zakresem gra zaokrągla (niekorzystnie).
   Wiele bloków z przytrzymanym Shiftem; Shift Lock musi być wyłączony
   (Roblox Settings → Shift Lock Switch: Off).
@@ -83,10 +92,19 @@ Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Nie
 Stan i log: %APPDATA%\BABFT Music Macro, ustawienia zapisywane od razu po zmianie
 (zmienna MUSICNOTE_DATA zmienia folder; testy zawsze ustawiają tymczasowy).
 Przesunięte okno Roblox przesuwa punkty, zmieniony rozmiar blokuje start.
-Delaye numerujemy od 1 do końca (tabela, "Set Delays from delay", Fix); grupy wartości narzędzia 6 są tylko
-wewnętrzne. Wyszukiwanie po sekundzie usunięte. Fix (Advanced): numer delaya + punkt "Unbind All", F6:
-delay → Unbind All, poprzedni → delay, delay → następny, delay → każda jego nuta. Wymaga skończonej budowy.
-Delay 1: przycisk startu trzeba podłączyć ręcznie. Fix jeszcze NIE sprawdzony w grze.
+Delaye numerujemy od 1 do końca (tabela, "Make Song from delay", "Set Delays from delay", Fix); grupy wartości
+narzędzia 6 i kroki (batche) Make Song są tylko wewnętrzne, postęp i wznawianie liczy samo makro (id planu = od którego delaya).
+Make Song from delay N łączy nuty tylko z delayami od N (wcześniejsze muszą być zbudowane).
+Fix (Advanced): numer delaya, F6: delay → Unbind block, poprzedni → delay, delay → następny, delay → każda jego nuta.
+Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana. Delay 1: przycisk startu trzeba podłączyć ręcznie.
+Fix jeszcze NIE sprawdzony w grze (świat testowy ma starą budowę: makro nie przełącza tam połączeń na ślepo).
+Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
+Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają
+się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak podwójny klik).
+## Pomysły (jeszcze nie robione)
+- Trzecia opcja jak w malarzu: makro MALUJE delaye (jak malarz maluje bloki): każdy inny czas delaya = inny kolor
+  (tak jak w tutorialach na YouTube), kolor dobierany do czasu.
+- Wyłączanie "Show visuals" na czas budowy, jeśli skraca lag (najpierw zmierzyć).
 Zostały: 7 (powtórzenia) i 8 (opcje).
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
@@ -97,7 +115,7 @@ Zostały: 7 (powtórzenia) i 8 (opcje).
 4. Log partii (nuta, pozycja, delaye, połączenia w budowie, użyte i faktyczne czasy) i grup narzędzia 6;
    wyszukanie po czasie w piosence (np. 85 s), w których partiach są nuty tego ticka.
 5. Zapis postępu po kliku w nutę; wznawianie od partii. Pauza w trakcie zaznaczania: wyczyścić
-   zaznaczenie i powtórzyć partię. OTWARTE: jak czyścić zaznaczenie ("4" dwa razy?), sprawdza użytkownik.
+   zaznaczenie i powtórzyć partię. Zaznaczenie czyści "4" dwa razy (sprawdzone w grze 2026-12-09).
 6. Narzędzie 6: postęp per grupa, kontrola Shift Lock.
 7. Powtórzenia (po testach: impuls przez łańcuch delayów, nuta na krótki impuls).
 8. Opcjonalnie: Unbind po teście, przewidywany czas do końca, ostrzeżenie AFK w pauzie.

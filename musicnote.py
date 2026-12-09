@@ -44,13 +44,8 @@ delay_grid = {corner: None for corner in CORNERS}
 chain = []
 
 is_running = False  # True while a Make Song / Set Delays run is active
-target = None       # ("corner"|"note"|"ui"|"unbind", name) picked by a button for the next F5
+target = None       # ("corner"|"note", name) picked by a button for the next F5
 dirty_ack = None    # cut-off batch the user was already warned about
-
-# Delay tool support (the in-game Tool 6 / Delay Timer UI)
-# - delay_tool_pos: screen position of the in-game Delay Timer UI (input/apply)
-delay_tool_pos = None
-unbind_pos = None   # "Unbind All" button of tool 4, used by Fix
 
 # Input steps in frames (frame = 1 / "Lowest expected FPS"). The game takes input once per
 # frame; the painter measured that a click held shorter than ~33 ms drops the NEXT click.
@@ -59,8 +54,10 @@ HOLD_FRAMES = 1     # mouse button held down
 KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Enter
 # Set from the GUI in the Tk thread right before a run starts (threads never read Tk vars).
 frame_s = 1 / 30
-# s after each note click; the old music+++ default (per delay / per connection terms come on top)
-DEFAULT_BASE_WAIT_S = 0.1
+# ms after each note click; the old music+++ default (per delay / per connection terms come on top)
+DEFAULT_BASE_WAIT_MS = 100
+TARGET_BG = "#ffe08a"     # a point button waiting for F5
+SELECTED_BG = "#9be29b"   # the selected job
 save_id = None        # pending save of changed settings
 
 stop_event = threading.Event()  # F7: stop now
@@ -396,19 +393,23 @@ def next_missing():
     for note in NOTE_NAMES:
         if len(note_positions[note]) < required_counts[note]:
             return ("note", note)
-    return ("ui", None) if delay_tool_pos is None else None
+    return None
 
 def _need(note):
     return max(1, required_counts[note])
+
+def _points_left():
+    """Corners and note blocks still to capture."""
+    return (sum(point is None for point in delay_grid.values())
+            + sum(max(0, required_counts[note] - len(points)) for note, points in note_positions.items()))
 
 def describe(what):
     kind, name = what
     if kind == "corner":
         return f"{name.replace('_', ' ').title()} corner"
-    if kind == "note":
-        slot = target_slots[0] if what == target and target_slots else len(note_positions[name])
-        return f"note {name} ({slot + 1}/{max(_need(name), slot + 1)})"
-    return "Delay Timer UI" if kind == "ui" else "Unbind All button"
+    slot = target_slots[0] if what == target and target_slots else len(note_positions[name])
+    need = max(_need(name), slot + 1)
+    return f"{name} block {slot + 1} of {need}" if need > 1 else f"{name} block"
 
 def set_target(what):
     """Pick the point the next F5 sets (picking it again cancels). Nothing is deleted."""
@@ -436,23 +437,34 @@ def points_changed():
 
 def clear_point(what):
     """Forget one point (the X next to a note)."""
-    global delay_tool_pos, target
+    global target
     if _warn_if_run_active("clear a point"):
         return
     kind, name = what
     if kind == "corner":
         delay_grid[name] = None
-    elif kind == "note":
-        note_positions[name] = []
     else:
-        delay_tool_pos = None
+        note_positions[name] = []
     target = None
     points_changed()
-    _log(f"Cleared {name or 'Delay Timer UI'}.\n")
+    _log(f"Cleared {name}.\n")
+
+def reset_notes():
+    """Reset all notes button: forget every note position (the grid corners stay)."""
+    global target
+    if _warn_if_run_active("reset the notes"):
+        return
+    if not messagebox.askyesno("Reset all notes", "Forget the captured position of every note block?",
+                               default="no", parent=root):
+        return
+    for note in NOTE_NAMES:
+        note_positions[note] = []
+    target = None
+    points_changed()
+    _log("All note points reset.\n")
 
 def follow_window(hwnd):
     """Keep the points on the game when the Roblox window moved; ValueError when it was resized."""
-    global delay_tool_pos, unbind_pos
     bounds = list(client_bounds(hwnd))
     shift = checkpoint.moved(saved["window_bounds"], bounds)
     saved["window_bounds"] = bounds
@@ -467,14 +479,12 @@ def follow_window(hwnd):
         delay_grid[corner] = shifted(delay_grid[corner])
     for note, points in note_positions.items():
         note_positions[note] = [shifted(point) for point in points]
-    delay_tool_pos = shifted(delay_tool_pos)
-    unbind_pos = shifted(unbind_pos)
     _log(f"The Roblox window moved: points shifted by {dx:+d}, {dy:+d} px.\n")
     points_changed()
 
 def capture_point(position, window):
     """F5: save the cursor position as the picked point, or as the next missing one."""
-    global target, target_slots, delay_tool_pos, unbind_pos
+    global target, target_slots
     if _warn_if_run_active("capture a point"):
         return
     what = target or next_missing()
@@ -501,25 +511,20 @@ def capture_point(position, window):
             if not target_slots:
                 target = None
     else:
-        if kind == "corner":
-            delay_grid[name] = position
-        elif kind == "ui":
-            delay_tool_pos = position
-        else:
-            unbind_pos = position
+        delay_grid[name] = position
         target = None
     points_changed()
     following = target or next_missing()
-    _log(f"Captured {label} at {position}.\n")
-    set_status(f"Captured {label}\n" + (f"Next F5: {describe(following)}" if following else "All points set"))
+    _log(f"Saved {label} at {position}.\n")
+    set_status(f"Saved {label}\n" + (f"Next F5: {describe(following)}  ·  {_points_left()} left"
+                                     if following else "All points set"))
 
 def clear_points():
-    global delay_tool_pos, unbind_pos, target
+    global target
     for corner in CORNERS:
         delay_grid[corner] = None
     for note in NOTE_NAMES:
         note_positions[note] = []
-    delay_tool_pos = unbind_pos = None
     target = None
     saved["window_bounds"] = None
 
@@ -528,19 +533,16 @@ def refresh_labels():
     for note, btn in note_buttons.items():
         have, need = len(note_positions[note]), required_counts[note]
         btn.config(text=f"{note}: {have}/{need}" if need else f"{note}: {have}",
-                   relief="sunken" if target == ("note", note) else "raised")
+                   bg=TARGET_BG if target == ("note", note) else button_bg)
         clear_buttons[note].config(state="normal" if have else "disabled")
     points = [(("corner", c), corner_buttons[c], c.replace("_", " ").title(), delay_grid[c]) for c in CORNERS]
-    points.append((("ui", None), delay_tool_btn, "Delay Timer UI", delay_tool_pos))
-    points.append((("unbind", None), unbind_btn, "Unbind All", unbind_pos))
     for what, btn, title, point in points:
         btn.config(text=f"{title}: ({point[0]},{point[1]})" if point else title,
-                   relief="sunken" if target == what else "raised")
+                   bg=TARGET_BG if target == what else button_bg)
     what = target or next_missing()
     job = job_var.get()
     for part, button in (("build", make_song_btn), ("delays", set_delays_btn), ("fix", fix_btn)):
-        button.config(relief="sunken" if job == part else "raised",
-                      bg="#9be29b" if job == part else button_bg)
+        button.config(bg=SELECTED_BG if job == part else button_bg)
     if grid_problem:
         line = f"Grid: {grid_problem}"
     elif job:
@@ -551,14 +553,23 @@ def refresh_labels():
         line = "All points set: click Make Song or Set Delays, then F6"
     hint_var.set("F5 capture · F6 start/pause · F7 stop/cancel · F8 points\n" + line)
 
+def tool_gui_points():
+    """Screen positions of tool 4's Unbind block button and tool 6's Delay time field, worked out
+    from the Roblox window; (None, None) until the window is known (first F5 or F6)."""
+    bounds = saved["window_bounds"]
+    if not bounds:
+        return None, None
+    left, top, right, bottom = bounds
+    return tuple((round(left + x), round(top + y)) for x, y in timing.tool_gui_points(right - left, bottom - top))
+
 # ---------------- Progress and time left ----------------
 def _estimate(part, todo):
     """Seconds the batches (build) or value groups (delays) in `todo` take with the current settings."""
     frame = 1 / max(1.0, _number(expected_fps_var))
     if part == "build":
-        return timing.build_seconds(todo, frame, _number(wait_base_var), _number(wait_per_delay_var) / 1000,
+        return timing.build_seconds(todo, frame, _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000,
                                     _number(wait_per_100_conn_var) / 100000)
-    return timing.delay_seconds(todo, frame, _number(value_field_wait_var))
+    return timing.delay_seconds(todo, frame, _number(value_field_wait_var) / 1000)
 
 def _delays_plan(first):
     """Set Delays from delay number `first`: value groups, plan id and how many groups are set."""
@@ -567,24 +578,34 @@ def _delays_plan(first):
     done = entry["done"] if entry and entry["id"] == plan_id else 0
     return timing.tool6_groups(chain, first - 1), plan_id, done
 
+def _build_plan(first):
+    """Make Song from delay number `first`: steps (batches), plan id and how many steps are connected."""
+    batches = timing.plan_batches(chain, notes_by_tick, first - 1)
+    plan_id = checkpoint.fingerprint(batches)
+    entry = saved["progress"].get("build")
+    return batches, plan_id, (entry["done"] if entry and entry["id"] == plan_id else 0)
+
 def refresh_progress(*_):
     if not chain:
         build_progress_var.set("load a song first")
         delays_progress_var.set("load a song first")
         return
-    batches = timing.plan_batches(chain, notes_by_tick)
-    total = len(batches)
     try:
-        done = min(max(next_batch_var.get() - 1, 0), total)
+        first = make_from_var.get()
     except tk.TclError:
         pass  # half typed
     else:
-        if done >= total:
-            build_progress_var.set(f"done ✓ ({total}/{total})")
-        elif done:
-            build_progress_var.set(f"{done}/{total} done  ·  ~{_estimate('build', batches[done:]):.0f} s left")
+        if not 1 <= first <= len(chain):
+            build_progress_var.set(f"type a delay from 1 to {len(chain)}")
         else:
-            build_progress_var.set(f"{total} batches  ·  ~{_estimate('build', batches):.0f} s")
+            batches, _, done = _build_plan(first)
+            if done >= len(batches):
+                build_progress_var.set(f"done ✓ ({len(batches)}/{len(batches)})")
+            elif done:
+                build_progress_var.set(f"{done}/{len(batches)} done  ·  ~{_estimate('build', batches[done:]):.0f} s left")
+            else:
+                build_progress_var.set(f"{len(batches)} {'step' if len(batches) == 1 else 'steps'}  ·  "
+                                       f"~{_estimate('build', batches):.0f} s")
 
     try:
         first = delays_from_var.get()
@@ -611,35 +632,40 @@ def _reset_build_progress():
     with state_lock:
         saved["progress"].pop("build", None)
     dirty_ack = None
-    next_batch_var.set(1)
     save_all()
+    refresh_progress()
+
+def _build_finished():
+    batches, _, done = _build_plan(1)
+    return done >= len(batches)
 
 def _ask_where_to_build():
     """A song that was built (partly) before: continue or start again? False = cancelled."""
-    total = len(timing.plan_batches(chain, notes_by_tick))
-    done = next_batch_var.get() - 1
+    first = make_from_var.get()
+    batches, _, done = _build_plan(first)
+    total = len(batches)
     if done <= 0:
         return True
     warning = "Only on a clean grid: connecting a pair that is already connected REMOVES it."
     if done < total:
         answer = messagebox.askyesnocancel(
-            "Make Song", f"{done}/{total} batches are connected.\n\nYes: continue from batch {done + 1}\n"
-            f"No: start again from the first batch. {warning}", parent=root)
+            "Make Song", f"{done}/{total} steps are connected.\n\nYes: continue\n"
+            f"No: start again from delay {first}. {warning}", parent=root)
         if answer is None:
             return False
         if answer:
             return True
-    elif not messagebox.askyesno("Make Song", f"This song is already built.\n\nBuild it again from the "
-                                 f"first batch? {warning}", default="no", parent=root):
+    elif not messagebox.askyesno("Make Song", f"This song is already built from delay {first}.\n\nBuild it "
+                                 f"again? {warning}", default="no", parent=root):
         return False
     _reset_build_progress()
     return True
 
 # ---------------- Saved state ----------------
 def _saved_vars():
-    return {"fps": expected_fps_var, "base_s": wait_base_var,
+    return {"fps": expected_fps_var, "base_ms": wait_base_var,
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
-            "tool6_open_s": delay_tool_wait_var, "value_wait_s": value_field_wait_var,
+            "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
 
@@ -668,8 +694,6 @@ def save_all():
         with state_lock:
             saved["corners"] = dict(delay_grid)
             saved["notes"] = {note: list(p) for note, p in note_positions.items() if p}
-            saved["delay_ui"] = delay_tool_pos
-            saved["unbind_ui"] = unbind_pos
             saved["cols"], saved["rows"] = _count(cols_var), _count(rows_var)
             saved["settings"].update(settings)
             checkpoint.save_state(STATE_PATH, saved)
@@ -681,23 +705,17 @@ def record_progress(part, done, plan_id, dirty=False):
     with state_lock:
         saved["progress"][part] = {"id": plan_id, "done": done, "dirty": dirty}
         checkpoint.save_state(STATE_PATH, saved)
-    if part == "build":
-        root.after(0, next_batch_var.set, done + 1)
-    else:
-        root.after(0, refresh_progress)
+    root.after(0, refresh_progress)
 
 def refresh_next():
-    """Where Make Song continues (saved progress of this exact song); Set Delays starts at delay 1."""
-    if not chain:
-        return
-    entry = saved["progress"].get("build")
-    same = entry and entry["id"] == checkpoint.fingerprint(timing.plan_batches(chain, notes_by_tick))
-    next_batch_var.set(entry["done"] + 1 if same else 1)
+    """A newly loaded song starts at delay 1; its saved progress shows in the labels."""
+    make_from_var.set(1)
     delays_from_var.set(1)
+    refresh_progress()
 
 def restore_state():
     """Bring back what the last session saved (at startup)."""
-    global saved, delay_tool_pos, unbind_pos
+    global saved
     saved, problem = checkpoint.load_state(STATE_PATH)
     bounds = saved["window_bounds"]
     clear_points()
@@ -707,8 +725,6 @@ def restore_state():
     for note, points in saved["notes"].items():
         if note in note_positions:
             note_positions[note] = [tuple(p) for p in points]
-    delay_tool_pos = saved["delay_ui"] and tuple(saved["delay_ui"])
-    unbind_pos = saved["unbind_ui"] and tuple(saved["unbind_ui"])
     cols_var.set(str(saved["cols"] or ""))
     rows_var.set(str(saved["rows"] or ""))
     for name, var in _saved_vars().items():
@@ -731,14 +747,13 @@ def draw_points():
     if not overlay_shown:
         return
     marks = [(*delay_grid[corner], label, "cyan")
-             for corner, label in (("top_left", "TL"), ("bottom_right", "BR")) if delay_grid[corner]]
+             for corner, label in (("top_left", "Top Left"), ("bottom_right", "Bottom Right")) if delay_grid[corner]]
     for note, points in note_positions.items():
         marks += [(x, y, f"{note} #{i + 1}" if len(points) > 1 else note, "yellow")
                   for i, (x, y) in enumerate(points)]
-    if delay_tool_pos:
-        marks.append((*delay_tool_pos, "UI", "cyan"))
-    if unbind_pos:
-        marks.append((*unbind_pos, "Unbind All", "cyan"))
+    for point, label in zip(tool_gui_points(), ("Unbind block", "Delay time field")):
+        if point:
+            marks.append((*point, label, "cyan"))
     dots = tick_positions or []
     xs = [x for x, _ in dots] + [mark[0] for mark in marks]
     ys = [y for _, y in dots] + [mark[1] for mark in marks]
@@ -746,7 +761,7 @@ def draw_points():
         points_overlay.hide()
         return
     left, top = int(min(xs)) - 12, int(min(ys)) - 22
-    width, height = int(max(xs)) + 70 - left, int(max(ys)) + 12 - top
+    width, height = int(max(xs)) + 120 - left, int(max(ys)) + 12 - top
 
     canvas = points_overlay.canvas
     canvas.delete("all")
@@ -774,7 +789,7 @@ def _status_place(width, height):
     """A screen corner that covers no captured point."""
     screen_w, screen_h = get_screen_size()
     points = [p for p in delay_grid.values() if p] + [p for ps in note_positions.values() for p in ps]
-    points += [p for p in (delay_tool_pos, unbind_pos) if p] + list(tick_positions or [])
+    points += [p for p in tool_gui_points() if p] + list(tick_positions or [])
     corners = [(screen_w - width - 16, 40), (16, 40),
                (screen_w - width - 16, screen_h - height - 60), (16, screen_h - height - 60)]
     for x, y in corners:
@@ -882,7 +897,7 @@ def _hold_key_and_click(key, points):
 
 
 def apply_delay_tool(settings, first=1):
-    """Use the in-game delay tool (slot 6 / Delay Timer UI) to set the time of every delay from
+    """Use the in-game delay tool (slot 6, its Delay time field) to set the time of every delay from
     number `first` to the end: one pass per value (timing.tool6_groups), Shift-click to select,
     paste the value.
     """
@@ -891,10 +906,8 @@ def apply_delay_tool(settings, first=1):
     if not chain or tick_positions is None:
         _log("No delay cells or positions; delay tool step skipped.\n")
         return
-    if delay_tool_pos is None:
-        _log("Delay Timer UI position not captured; delay tool step skipped.\n")
-        return
 
+    delay_field = tool_gui_points()[1]
     set_file_logging(settings["log"])
     if settings["open_tool"]:
         current_tool = None
@@ -929,9 +942,9 @@ def apply_delay_tool(settings, first=1):
         if len(cells) > 1:
             _hold_key_and_click('shift', [tick_positions[i] for i in cells[1:]])
 
-        # Focus the Delay Timer UI, paste value, press Enter
+        # Focus the Delay time field, paste value, press Enter
         guard.wait(settings["value_wait_s"])
-        move_and_click_abs(*delay_tool_pos)
+        move_and_click_abs(*delay_field)
 
         value_str = f"{value_cs / 100:.2f}"
 
@@ -961,24 +974,23 @@ def apply_delay_tool(settings, first=1):
 
 
 # ---------------- Play logic ----------------
-def play_song_thread(settings, start=1):
-    """Runs the Make Song build, one batch (note, capture slot) at a time: click the batch's
-    first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
+def play_song_thread(settings, first=1):
+    """Runs the Make Song build from delay number `first`, one batch (note, capture slot) at a time:
+    click the batch's first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
     Started by toggle_run(), which checked the note captures.
     """
     global current_tool
 
     current_tool = None  # force real re-equip at start of every new build, ignore stale cache
-    batches = timing.plan_batches(chain, notes_by_tick)
+    batches, plan_id, done = _build_plan(first)
     times = timing.cell_times(chain)
     set_file_logging(settings["log"])
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     if settings["open_tool"]:
         equip_tool(4)
-    plan_id = checkpoint.fingerprint(batches)
 
     for n, batch in enumerate(batches, 1):
-        if n < start:
+        if n <= done:
             continue
         if pause_event.is_set():
             _put_tool_away(settings, '4')
@@ -999,7 +1011,7 @@ def play_song_thread(settings, start=1):
             move_and_click_abs(*note_positions[batch.note][batch.slot])
         except Interrupted:
             _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
-                 "in game before clicking any delay with tool 4.\n")
+                 "in game (press 4 twice) before clicking any delay with tool 4.\n")
             raise
         record_progress("build", n, plan_id)  # the note is clicked
         selected = time.perf_counter() - started
@@ -1018,8 +1030,9 @@ def play_song_thread(settings, start=1):
 
 
 def fix_delay_thread(settings, number):
-    """Repair one delay with tool 4: Unbind All on it (removes its notes and both chain links),
-    then connect the chain and its notes again. Running it again is safe: it unbinds first.
+    """Repair one delay with tool 4: its Unbind block button removes its notes and both chain links
+    and clears the selection, then connect the chain and its notes again. Running it again is safe:
+    it unbinds first.
     """
     global current_tool
 
@@ -1029,7 +1042,7 @@ def fix_delay_thread(settings, number):
     cell = number - 1
     here = tick_positions[cell]
     hits = [b for b in batches if cell in b.cells]
-    pairs = [(here, unbind_pos)]
+    pairs = [(here, tool_gui_points()[0])]
     if cell > 0:
         pairs.append((tick_positions[cell - 1], here))
     if cell < len(chain) - 1:
@@ -1039,7 +1052,7 @@ def fix_delay_thread(settings, number):
     wait_s = timing.wait_after_note(
         settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
         1, sum(len(b.cells) for b in batches))
-    _log(f"Fixing delay {number}: Unbind All, then the chain and its notes: {names}\n")
+    _log(f"Fixing delay {number}: Unbind block, then the chain and its notes: {names}\n")
     log.info("fix: song=%s delay=%d notes=%s settings=%s", song_name, number, names, settings)
     _status(f"Fixing delay {number}\nF7 stop", sticky=True)
     if settings["open_tool"]:
@@ -1050,7 +1063,7 @@ def fix_delay_thread(settings, number):
             move_and_click_abs(*second_click)
             guard.wait(wait_s)
     except Interrupted:
-        _log("Fix was cut off: clear the selection in game, then run Fix again.\n")
+        _log("Fix was cut off: clear the selection in game (press 4 twice), then run Fix again.\n")
         raise
     _put_tool_away(settings, '4')
     root.after(0, job_var.set, "")
@@ -1095,11 +1108,11 @@ def _start_settings():
     try:
         s = {
             "fps": float(expected_fps_var.get()),
-            "base_s": float(wait_base_var.get()),
+            "base_s": float(wait_base_var.get()) / 1000,
             "per_delay_ms": float(wait_per_delay_var.get()),
             "per_100_conn_ms": float(wait_per_100_conn_var.get()),
-            "tool6_open_s": float(delay_tool_wait_var.get()),
-            "value_wait_s": float(value_field_wait_var.get()),
+            "tool6_open_s": float(delay_tool_wait_var.get()) / 1000,
+            "value_wait_s": float(value_field_wait_var.get()) / 1000,
         }
     except (tk.TclError, ValueError):
         raise ValueError("Timing settings must be numbers") from None
@@ -1112,7 +1125,7 @@ def _start_settings():
 
 
 def _problems(job):
-    """What stops a job: (warnings, settings, first batch / first delay / delay to fix)."""
+    """What stops a job: (warnings, settings, delay number to start / fix from)."""
     warnings = [] if chain else ["  ✗ No NBS file loaded (or file has no notes)"]
     warnings.extend(_grid_preflight_warnings())
     settings = start = None
@@ -1121,36 +1134,22 @@ def _problems(job):
     except ValueError as e:
         warnings.append(f"  ✗ {e}")
     try:
-        start = int({"build": next_batch_var, "delays": delays_from_var, "fix": fix_delay_var}[job].get())
+        start = int({"build": make_from_var, "delays": delays_from_var, "fix": fix_delay_var}[job].get())
     except (ValueError, tk.TclError):
         pass
     number_ok = start is not None and 1 <= start <= len(chain)
-    if job == "build":
-        if start is None:
-            warnings.append("  ✗ The batch to start at must be a number")
-        missing = [f"{note} (have {len(note_positions[note])}/{need})"
-                   for note, need in required_counts.items() if len(note_positions[note]) < need]
-        if missing:
-            warnings.append(f"  ✗ Missing note captures: {', '.join(missing)}")
-        return warnings, settings, start
     if chain and not number_ok:
         warnings.append(f"  ✗ Type a delay number from 1 to {len(chain)}")
-    if job == "delays":
-        if delay_tool_pos is None:
-            warnings.append("  ✗ Delay Timer UI position not captured")
-    elif chain:
-        batches = timing.plan_batches(chain, notes_by_tick)
-        # on a half-built song, continuing Make Song would then REMOVE what Fix connected
-        if _number(next_batch_var) <= len(batches):
-            warnings.append(f'  ✗ Fix needs a finished build (built already? set "Make Song from '
-                            f'batch" to {len(batches) + 1})')
-        if unbind_pos is None:
-            warnings.append('  ✗ "Unbind All" button not captured (Advanced, then F5)')
-        if number_ok:
-            missing = [f"{b.note} #{b.slot + 1}" for b in batches
-                       if start - 1 in b.cells and len(note_positions[b.note]) <= b.slot]
-            if missing:
-                warnings.append(f"  ✗ Missing note captures: {', '.join(missing)}")
+    if job == "build":
+        missing = [f"{note} (have {len(note_positions[note])}/{need})"
+                   for note, need in required_counts.items() if len(note_positions[note]) < need]
+    elif job == "fix" and number_ok:
+        missing = [f"{b.note} block {b.slot + 1}" for b in timing.plan_batches(chain, notes_by_tick)
+                   if start - 1 in b.cells and len(note_positions[b.note]) <= b.slot]
+    else:
+        missing = []
+    if missing:
+        warnings.append(f"  ✗ Missing note captures: {', '.join(missing)}")
     return warnings, settings, start
 
 def _show_problems(warnings):
@@ -1168,6 +1167,13 @@ def select_job(job):
         _show_problems(warnings)
         return
     if job == "build" and not _ask_where_to_build():
+        job_var.set("")
+        return
+    # on a half-built song, continuing Make Song afterwards would REMOVE what Fix connected
+    if job == "fix" and not _build_finished() and not messagebox.askyesno(
+            "Fix delay", "Make Song has not finished in this app.\n\nIs the song fully built in the game? "
+            "(Fix on a half-built song, then continuing Make Song, would remove connections.)",
+            default="no", parent=root):
         job_var.set("")
         return
     job_var.set(job)
@@ -1203,18 +1209,18 @@ def toggle_run(window):
         return
 
     if job_name == "build":
-        batches = timing.plan_batches(chain, notes_by_tick)
-        if start > len(batches):
+        batches, plan_id, done = _build_plan(start)
+        if done >= len(batches):
             _log("This song is already built. Click Make Song to build it again on a clean grid.\n")
             set_status("Already built  ·  click Make Song to build again")
             return
         entry = saved["progress"].get("build")
-        if entry and entry.get("dirty") and entry["id"] == checkpoint.fingerprint(batches):
+        if entry and entry.get("dirty") and entry["id"] == plan_id:
             cut_off = (entry["id"], entry["done"])
             if dirty_ack != cut_off:
                 dirty_ack = cut_off
-                _log(f"Batch {entry['done'] + 1} was cut off: clear the selection in game FIRST, "
-                     "then start again.\n")
+                _log(f"Batch {entry['done'] + 1} was cut off: clear the selection in game (press 4 twice) "
+                     "FIRST, then start again.\n")
                 set_status(f"Batch {entry['done'] + 1} was cut off:\nclear the selection in game, then start again")
                 return
         job = play_song_thread
@@ -1269,14 +1275,14 @@ for i, note in enumerate(NOTE_NAMES):
     note_buttons[note].pack(side="left")
     clear_buttons[note] = tk.Button(cell, text="✕", width=2, command=lambda n=note: clear_point(("note", n)))
     clear_buttons[note].pack(side="left")
+reset_notes_btn = tk.Button(frame_notes, text="Reset all notes", command=reset_notes)
+reset_notes_btn.grid(row=3, column=4, columnspan=3, sticky="ew", padx=3, pady=1)  # the free cells after F#24
 
 points_row = _row()
 corner_buttons = {}
 for corner in CORNERS:
     corner_buttons[corner] = tk.Button(points_row, width=22, command=lambda c=corner: set_target(("corner", c)))
     corner_buttons[corner].pack(side="left", padx=2)
-delay_tool_btn = tk.Button(points_row, width=24, command=lambda: set_target(("ui", None)))
-delay_tool_btn.pack(side="left", padx=2)
 
 # Song and grid
 cols_var = tk.StringVar()
@@ -1319,37 +1325,35 @@ tk.Checkbutton(options_row, text="Advanced", variable=advanced_var,
                command=show_advanced).pack(side="left", padx=(8, 0))
 
 # Advanced: waits, and fixing the delay where a mistake was heard
-wait_base_var = tk.DoubleVar(value=DEFAULT_BASE_WAIT_S)  # s
+wait_base_var = tk.IntVar(value=DEFAULT_BASE_WAIT_MS)  # ms
 wait_per_delay_var = tk.DoubleVar(value=3.0)             # ms per delay in the batch (server lag)
 wait_per_100_conn_var = tk.DoubleVar(value=10.0)         # ms per 100 connections built (client lag)
-delay_tool_wait_var = tk.DoubleVar(value=2.0)            # s: Tool 6 window opening
-value_field_wait_var = tk.DoubleVar(value=0.6)           # s: before clicking the Tool 6 value field
+delay_tool_wait_var = tk.IntVar(value=2000)             # ms: Tool 6 window opening
+value_field_wait_var = tk.IntVar(value=600)              # ms: before clicking the Tool 6 value field
 fix_delay_var = tk.StringVar()
 
 advanced_frame = tk.Frame(root)
 waits_row = tk.Frame(advanced_frame)
 waits_row.pack(fill="x", padx=6, pady=2)
-_spin(waits_row, "Wait after note (s)", wait_base_var, 30, 0.05)
+_spin(waits_row, "Wait after note (ms)", wait_base_var, 30000, 10)
 _spin(waits_row, "+ ms/delay", wait_per_delay_var, 100, 0.5)
 _spin(waits_row, "+ ms/100 connections", wait_per_100_conn_var, 1000, 1)
 tool_row = tk.Frame(advanced_frame)
 tool_row.pack(fill="x", padx=6, pady=2)
-_spin(tool_row, "Tool 6 open (s)", delay_tool_wait_var, 10, 0.5)
-_spin(tool_row, "Before value field (s)", value_field_wait_var, 10, 0.1)
+_spin(tool_row, "Tool 6 open (ms)", delay_tool_wait_var, 10000, 100)
+_spin(tool_row, "Before value field (ms)", value_field_wait_var, 10000, 10)
 fix_row = tk.Frame(advanced_frame)
 fix_row.pack(fill="x", padx=6, pady=2)
 tk.Label(fix_row, text="Heard a mistake at (delay)").pack(side="left", padx=(8, 0))
 fix_entry = tk.Entry(fix_row, textvariable=fix_delay_var, width=7)
 fix_entry.pack(side="left", padx=4)
 fix_entry.bind("<Return>", lambda e: select_job("fix"))
-unbind_btn = tk.Button(fix_row, width=22, command=lambda: set_target(("unbind", None)))
-unbind_btn.pack(side="left", padx=2)
 fix_btn = tk.Button(fix_row, text="Fix", width=8, command=lambda: select_job("fix"))
 fix_btn.pack(side="left", padx=2)
 
 # Run: the two jobs and how far each one got
 job_var = tk.StringVar(value="")  # selected by a job button; F6 starts it
-next_batch_var = tk.IntVar(value=1)
+make_from_var = tk.IntVar(value=1)    # Make Song starts at this delay number
 delays_from_var = tk.IntVar(value=1)  # Set Delays starts at this delay number
 build_progress_var = tk.StringVar()
 delays_progress_var = tk.StringVar()
@@ -1364,10 +1368,10 @@ for line, (part, title, progress_var) in enumerate((("build", "Make Song", build
 make_song_btn, set_delays_btn = buttons
 button_bg = make_song_btn.cget("bg")
 
-# Advanced: pick the batch / delay number to start from, and the full table
+# Advanced: pick the delay number to start from, and the full table
 start_row = tk.Frame(advanced_frame)
 start_row.pack(fill="x", padx=6, pady=2)
-_spin(start_row, "Make Song from batch", next_batch_var, 100000, 1, from_=1)
+_spin(start_row, "Make Song from delay", make_from_var, 100000, 1, from_=1)
 _spin(start_row, "Set Delays from delay", delays_from_var, 100000, 1, from_=1)
 tk.Button(start_row, text="Show delay table", command=show_table).pack(side="left", padx=16)
 
@@ -1433,7 +1437,7 @@ for var in (cols_var, rows_var, skew_x_var, skew_y_var):
 for var in _saved_vars().values():
     var.trace_add("write", schedule_save)
 job_var.trace_add("write", lambda *_: refresh_labels())
-for var in (next_batch_var, delays_from_var, expected_fps_var, wait_base_var, wait_per_delay_var,
+for var in (make_from_var, delays_from_var, expected_fps_var, wait_base_var, wait_per_delay_var,
             wait_per_100_conn_var, value_field_wait_var):
     var.trace_add("write", refresh_progress)
 refresh_labels()

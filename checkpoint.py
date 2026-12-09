@@ -12,8 +12,6 @@ def default_state():
         "version": 2,
         "corners": {name: None for name in CORNERS},
         "notes": {},           # note name -> [[x, y], ...]
-        "delay_ui": None,
-        "unbind_ui": None,     # tool 4's "Unbind All" button
         # Roblox client area [left, top, right, bottom] when the points were captured:
         # a moved window shifts them, a resized one needs them captured again.
         "window_bounds": None,
@@ -58,6 +56,11 @@ def _validate(raw):
     if raw.get("version") != 2 and isinstance(state["settings"], dict):
         # version 1 waited 1 s after every note; that saved value must not override the new default
         state["settings"] = {k: v for k, v in state["settings"].items() if k != "base_s"}
+    if isinstance(state["settings"], dict):  # waits used to be saved in seconds
+        for old, new in (("base_s", "base_ms"), ("tool6_open_s", "tool6_open_ms"),
+                         ("value_wait_s", "value_wait_ms")):
+            if type(state["settings"].get(old)) in (int, float):
+                state["settings"][new] = round(state["settings"].pop(old) * 1000)
     corners, notes, progress = state["corners"], state["notes"], state["progress"]
     checks = {
         "corners": isinstance(corners, dict)
@@ -65,8 +68,6 @@ def _validate(raw):
         "notes": isinstance(notes, dict)
         and all(isinstance(points, list) and all(_ints(point, 2) for point in points)
                 for points in notes.values()),
-        "delay_ui": state["delay_ui"] is None or _ints(state["delay_ui"], 2),
-        "unbind_ui": state["unbind_ui"] is None or _ints(state["unbind_ui"], 2),
         "window_bounds": state["window_bounds"] is None or _ints(state["window_bounds"], 4),
         "cols": state["cols"] is None or (type(state["cols"]) is int and state["cols"] > 0),
         "rows": state["rows"] is None or (type(state["rows"]) is int and state["rows"] > 0),

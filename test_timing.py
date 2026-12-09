@@ -63,6 +63,30 @@ class PlanBatchesTest(unittest.TestCase):
         )
 
 
+    def test_from_a_delay_number_only_later_delays_are_connected(self):
+        notes = {0: [40, 33, 33], 15: [33]}
+        chain = timing.plan_chain(notes, 1.0, {})  # cells: tick 0, filler, tick 15
+        batches = timing.plan_batches(chain, notes, 1)
+        # the 3 connections of delay 1 are already in the build, so the lag grows from there
+        self.assertEqual([(b.note, b.slot, b.cells, b.connections_before) for b in batches],
+                         [("F#0", 0, [2], 3)])
+
+
+class ToolGuiTest(unittest.TestCase):
+    def test_positions_match_what_was_measured_in_game(self):
+        # (client width, height): ((button centre x, y), field centre y), measured in game with tools 4 / 6
+        for (width, height), (button, field_y) in {(984, 661): ((75.5, 141), 348.5),
+                                                   (1284, 761): ((98, 155), 368.5),
+                                                   (1084, 911): ((83, 176), 398.5),
+                                                   (1584, 861): ((120.5, 169), 388.5),
+                                                   (1347, 658): ((102.5, 140.5), 347.5)}.items():
+            unbind, delay_field = timing.tool_gui_points(width, height)
+            self.assertAlmostEqual(unbind[0], button[0], delta=1.5)
+            self.assertAlmostEqual(unbind[1], button[1], delta=1.5)
+            self.assertAlmostEqual(delay_field[0], 148, delta=3)
+            self.assertAlmostEqual(delay_field[1], field_y, delta=1.5)
+
+
 class Tool6GroupsTest(unittest.TestCase):
     def test_groups_by_value_in_order_of_first_cell(self):
         chain = [timing.Cell(7, 0), timing.Cell(6, 1), timing.Cell(7, 2), timing.Cell(6, None)]

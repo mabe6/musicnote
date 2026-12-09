@@ -57,14 +57,18 @@ def plan_chain(notes_by_tick, tempo, tempo_changes):
     return cells
 
 
-def plan_batches(chain, notes_by_tick):
+def plan_batches(chain, notes_by_tick, first_cell=0):
     """Partie (nuta, pozycja): komórki do zaznaczenia z Ctrl przed jednym klikiem w nutę.
 
     Kolejność jak w music+++: nuty z największą liczbą połączeń najpierw, potem pozycje rosnąco.
+    Od first_cell: wcześniejsze delaye są już zbudowane (ich połączenia liczą się do lagu).
     """
-    by_note = {}
+    by_note, built = {}, 0
     for cell_index, cell in enumerate(chain):
         if cell.tick is None:
+            continue
+        if cell_index < first_cell:
+            built += len(notes_by_tick[cell.tick])
             continue
         slots = {}
         for key in notes_by_tick[cell.tick]:
@@ -73,7 +77,7 @@ def plan_batches(chain, notes_by_tick):
             slots[name] = slot + 1
             by_note.setdefault(name, {}).setdefault(slot, []).append(cell_index)
     order = sorted(by_note.items(), key=lambda item: -sum(len(c) for c in item[1].values()))
-    batches, done = [], 0
+    batches, done = [], built
     for name, slots in order:
         for slot in sorted(slots):
             batches.append(Batch(name, slot, slots[slot], done))
@@ -117,6 +121,16 @@ def grid_points(top_left, bottom_right, columns, rows, count, skew_x=0.0, skew_y
     return [(centre_x + (left + (i % columns + 0.5) * cell_w - centre_x) * (1 + skew_x),
              centre_y + (top + (i // columns + 0.5) * cell_h - centre_y) * (1 + skew_y))
             for i in range(count)]
+
+
+def tool_gui_points(width, height):
+    """Środki (px od lewego górnego rogu okna gry) przycisku "Unbind block" narzędzia 4 i pola "Delay time"
+    narzędzia 6 dla okna o danym rozmiarze.
+
+    Dopasowane do pomiarów w grze na 6 rozmiarach okna (błąd < 1,5 px): przycisk ma 15 % szerokości okna,
+    jego pozycja i pole zależą liniowo od wysokości, a panel z polem ma stały rozmiar i stałe x.
+    """
+    return (1.7 + 0.075 * width, 48.5 + 0.14 * height), (148.0, 216.3 + 0.2 * height)
 
 
 def wait_after_note(base_s, per_cell_s, per_connection_s, cells_in_batch, connections_before):

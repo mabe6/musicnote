@@ -14,14 +14,12 @@ class CheckpointTest(unittest.TestCase):
         state = checkpoint.default_state()
         state["corners"]["top_left"] = (10, 20)
         state["notes"]["F#0"] = [(1, 2), (3, 4)]
-        state["unbind_ui"] = (5, 6)
         state["progress"]["build"] = {"id": "a", "done": 3, "dirty": True}
         checkpoint.save_state(self.path, state)
         loaded, problem = checkpoint.load_state(self.path)
         self.assertIsNone(problem)
         self.assertEqual(loaded["corners"]["top_left"], [10, 20])
         self.assertEqual(loaded["notes"]["F#0"], [[1, 2], [3, 4]])
-        self.assertEqual(loaded["unbind_ui"], [5, 6])
         self.assertEqual(loaded["progress"]["build"], {"id": "a", "done": 3, "dirty": True})
         self.assertEqual(os.listdir(self.folder), ["state.json"])
 
@@ -37,6 +35,16 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(state["notes"], {"F#0": [[3, 4]]})
         self.assertEqual(state["settings"], {"fps": 60, "nudge_px": 2.4})
         self.assertEqual(state["version"], 2)
+
+    def test_waits_saved_in_seconds_become_milliseconds(self):
+        os.makedirs(self.folder)
+        with open(self.path, "w") as handle:
+            handle.write('{"version": 2, "settings": {"base_s": 0.25, "tool6_open_s": 2.0, '
+                         '"value_wait_s": 0.6, "fps": 60}}')
+        state, problem = checkpoint.load_state(self.path)
+        self.assertIsNone(problem)
+        self.assertEqual(state["settings"],
+                         {"fps": 60, "base_ms": 250, "tool6_open_ms": 2000, "value_wait_ms": 600})
 
     def test_missing_file_is_a_fresh_state(self):
         state, problem = checkpoint.load_state(self.path)
