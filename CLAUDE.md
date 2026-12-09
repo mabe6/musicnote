@@ -126,9 +126,20 @@ się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak po
   resetu). Idziemy od wolniejszych do szybszych, żeby po udanym biegu świat był czysty, a potem znów budujemy.
   Resztki liczę (tylko w moich testach, nie w makrze) pikselami linii w zrzucie z narzędziem 4: czysty świat ~1,2 tys.,
   pełna budowa ~97 tys. px magenty, jedno połączenie ~50 px (pojedynczej resztki nie widać, kilka tak).
-  Wyniki (Roblox u użytkownika: FPS 113-143, Performance Stats): FPS 30 w makrze = 223 s, dokładnie; FPS 60 = ~110 s,
-  ale zostało ~25 % połączeń (26 tys. px): za szybko. Klik = 3 klatki (−1 px, +1 px, przytrzymanie). Do sprawdzenia: 40, 45, 50;
-  jeden ruch względny (cel o 1 px z lewej) = 2 klatki na klik; wyłączone "Show visuals".
+  Wyniki 2026-12-09 (Roblox u użytkownika: FPS 113-143, Performance Stats), przebieg usuwania nad zbudowaną piosenką,
+  1946 klików: FPS 30 = 223 s, ZERO resztek (budowa 30 + usuwanie 30 dały czysty świat); FPS 40 = 174 s, 4 resztki;
+  FPS 45 = 157 s, 2 resztki; FPS 60 = ~110 s, zostało ~25 % połączeń. Wniosek: zostaje 30 (nie ma szybszej wartości bez
+  resztek; resztki to pojedyncze pominięte kliki, rozrzucone po różnych partiach, więc nie da się ich "naprawić" jednym
+  delayem). Klik = 3 klatki (−1 px, +1 px, przytrzymanie). Klik w 2 klatki (skok 1 px obok celu + jeden ruch +1 px, potem
+  przytrzymanie) NIE działa: przy FPS 30 ok. 58 % klików skutecznych: między skokiem a naciśnięciem potrzebne 2 klatki.
+  Nie sprawdzone: 35; wyłączone "Show visuals"; przytrzymanie z nakładaniem na następny skok.
+- ODKRYCIE 2026-12-09: nuta zaznaczona narzędziem 4 też pokazuje "Unbind block" i podświetla podłączone do niej delaye;
+  Unbind na nucie zdejmuje WSZYSTKIE jej połączenia z delayami (nuta nie ma innych). Czyszczenie całej piosenki = 22 nut x
+  (klik w nutę + Unbind) = 44 klików zamiast 1946 (w teście 103 s z 3 s czekania po każdym, do skrócenia). To też naprawa
+  po nieudanym biegu: zaznaczona nuta pokazuje, które delaye są jeszcze do niej podłączone. Nie zrobione w makrze (nie
+  prosił o to; propozycja "Clear song").
+- Zaznaczona nuta + zwykły klik w jej podłączony delay NIE zawsze rozłącza (raz zadziałało, raz tylko dodało delay do
+  zaznaczenia); pewny sposób: wyczyścić zaznaczenie (4, 4), kliknąć delay, potem nutę.
 - Powtórzenia: OPCJA (pole wyboru, domyślnie wyłączona), ma działać wielokrotnie bez przeładowania gry; obawa użytkownika:
   tryb z licznikiem skończy się jednorazowy. Najpierw mały eksperyment w grze (pętla / licznik z kilku delayów), potem kod.
 - Kolorowanie delayów (po Set Delays, opcja): kolor = klasa prędkości delaya (szybkie vs wolniejsze, skala log czasu), użyć
