@@ -151,18 +151,20 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Trzecie zadanie obok Make Song / Set Delays: narzędzie 3 w ręku, przycisk, F6. Dla każdej klasy prędkości: klik w
   komórkę palety, potem klik w każdy delay tej klasy (klik z narzędziem 3 maluje blok; sprawdzone w grze na delayu 3).
   Bez pisania RGB i bez sprawdzania obrazu: tylko gotowa paleta (kod malarza do typowania RGB zbędny przy 9 kolorach).
-- Kolor zależy od CZASU delaya, nie od piosenki (decyzja użytkownika 2026-12-09: "default 1 i 3"): tabela wierszy
-  (górna granica czasu, komórka palety), delay bierze pierwszy wiersz, którego granicy nie przekracza; ostatni wiersz bierze
-  resztę. Domyślnie (timing.DEFAULT_COLOURS, granice to wybór, nie pomiar): do 0,10 s czerwony, 0,15 pomarańczowy, 0,25
-  żółty, 0,40 zielony, 0,60 cyjan, 1,00 niebieski średni, 2,00 niebieski, 5,00 fiolet, wolniejsze purpura. Poprzednia skala
-  względna (min..max piosenki) usunięta. Okno "Colours..." (przy Paint Delays) edytuje tabelę: granica czasu w polu, kolor
-  kliknięciem w obrazek palety (timing.PALETTE_COLOURS, kolory komórek odczytane ze zrzutu); tabela zapisuje się w
-  settings["paint_colours"], uszkodzona wraca do domyślnej bez utraty punktów; zmiana tabeli zmienia id planu (malowanie
-  znów do zrobienia). Postęp i wznawianie jak Set Delays (po kolorze), zawsze od delaya 1.
-  Pod tabelą lista "Speeds in this song" (timing.colour_speeds): każda prędkość wczytanej piosenki ze swoim kolorem
-  (próbka koloru, czas, liczba delayów), przewijana, odświeża się przy zmianie tabeli i nowej piosence (prośba użytkownika
-  2026-12-09: podobne prędkości mogą trafić na granicę i dostać różne kolory; przy narzucie 3 ms 0,11 s staje się 0,10 s
-  i leci na czerwono zamiast pomarańczowego: granicę 0,10 w oknie można przesunąć na 0,09 albo 0,12).
+- Kolor zależy od CZASU delaya: KAŻDY RÓŻNY CZAS MA WŁASNY KOLOR (decyzja użytkownika 2026-12-10: "nikt nie chce mieć tych
+  samych delays z innymi czasami w jeden kolor"; wcześniejsza tabela granic czasu "do 0,10 s ..." usunięta razem z
+  edytorem i zapisem settings["paint_colours"]; stary zapis jest ignorowany). Delaye o czasach 0,10 i 0,11 s dostają dwa
+  kolory, choć to ten sam odstęp w nutach, bo zaokrąglenie do setnych daje obie wartości: to normalne i zostaje
+  (patrz "Narzut gry": piosenki nie zmieniamy, żeby było mniej kolorów).
+  timing.paint_groups(chain) = [(czas w setnych, [komórki])] od najszybszego; timing.time_colours(czasy) daje każdemu
+  czasowi komórkę palety: bierze tyle pierwszych komórek z timing.COLOUR_ORDER (kolejność "najdalej od dotychczasowych" w
+  CIE Lab dE76, start od najbardziej nasyconego, komórki ciemniejsze niż L 35 na końcu, bo giną na czarnym delayu), a
+  przydziela je od najszybszego do najwolniejszego w kolejności tęczy (czerwony, pomarańczowy, żółty, zielony, cyjan,
+  niebieski, fiolet, róż; szarości na końcu). Ten sam czas w innej piosence może dostać inny kolor (zależy od liczby czasów).
+  Piosenka użytkownika: 16 czasów, najmniejsza różnica kolorów dE 35 (test: do 16 czasów min dE >= 20). Paleta ma 127
+  komórek (13 rzędów po 7...13...7); powyżej 127 czasów kolory się powtarzają. Okno "Colours..." tylko pokazuje listę:
+  próbka koloru, czas, liczba delayów; nic się w nim nie ustawia. Postęp i wznawianie jak Set Delays (po kolorze), zawsze
+  od delaya 1; log malowania: "colour N: 0.50 s, 2 delays".
 - Panel palety (pomiar w grze na 17 rozmiarach okna, 139 z 139 komórek trafionych; współrzędne w kliencie okna gry):
   kwadrat przy lewej krawędzi, bok = max(266, min(0,2·W + 16,2, 0,4·H − 7)), środek pionowy = 0,6·H − 57,5.
   Siatka sześciokątna 13 rzędów po 7…13…7 komórek, wyśrodkowana poziomo, odstęp poziomy 27,4 / 397 boku, pionowy
@@ -177,12 +179,15 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   rozumiem, że panel przełączył sam, więc to nie błąd makra (nie dało się też powtórzyć, kliknięcie w zaznaczony kolor ani
   podwójne go nie otwiera). Makro panelu nie widzi; przy wyborze zadania pisze w logu, że ma być paleta sześciokątów,
   a przy kole kliknąć "Less". "Less" i "More" leżą w tym samym miejscu panelu.
-- Test w grze 2026-12-09 nowej tabeli (773 delaye, FPS 30, świat zaczęty od czarnych delayów): 6 kolorów użytych (1 + 407 +
+- (Historia, tabela granic usunięta 2026-12-10; geometria palety niżej nadal obowiązuje.) Test w grze 2026-12-09 nowej tabeli (773 delaye, FPS 30, świat zaczęty od czarnych delayów): 6 kolorów użytych (1 + 407 +
   343 + 16 + 4 + 2 delayów); bieg 1 spauzowany po 30 s (408 pomalowanych, pauza na granicy koloru), bieg 2 wznowił od
   kolejnego koloru (pierwszy klik w żółty) i skończył: 369 klików. Odczyt koloru każdego delaya ze zrzutu (tylko w moich
   testach): zielony, cyjan i niebieski zgodne, pomarańczowy (zielony kanał 185-228) i żółty (231-255) rozdzielone bez
   nakładania; najbliższy-kolor-z-palety myli te dwa, bo światło w grze rozjaśnia pomarańcz.
 - Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17).
+- Nie sprawdzone w grze (2026-12-10): malowanie kolorami z timing.time_colours (16 różnych komórek palety, w tym nigdy
+  nieklikanych w grze: szarości, brązy, róże; wzór położenia komórek ten sam co wyżej). Do sprawdzenia: Paint Delays na
+  całej piosence i odczyt koloru każdego delaya (grupy czasów muszą dać rozdzielne kolory, jeden na czas).
 ## Clear Song (2026-12-09)
 - Zadanie (Advanced, obok Fix): dla każdego użytego bloku nuty klik w nutę, potem "Unbind block" (zdejmuje wszystkie jej
   połączenia z delayami; łańcuch delayów zostaje). 44 kliki zamiast 1946. Czekanie po każdej nucie jak w Make Song
@@ -237,33 +242,22 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Pułapka mojego sprawdzania: klik zwykłym narzędziem do sterowania komputerem w prawym dolnym rogu siatki (x > ~950, rzędy
   13-14) narzędziem 6 nie zaznacza (panel pusty), klik makra (skok, -1 px, +1 px, przytrzymanie) zaznacza wszędzie. Odczyt
   wartości robić klikiem makra (harness valprobe), nie ręcznym.
-- BŁĄD ze słuchu użytkownika (2026-12-09): po końcu powtórzonego fragmentu linia główna rusza za wcześnie. Przyczyna: każdy
-  delay, przez który przechodzi sygnał, trwa w grze o ok. 3 ms dłużej niż jego wartość; fragment z n komórek to n takich
-  skoków, a przerwa, która go zastępuje, tylko jeden (czasy "nominalne" w test_timing były równe, więc test tego nie łapał).
-  Pomiar (piosenka użytkownika, cała, FPS gry 113-143): zrzuty ekranu w ~37 klatkach/s, początki animacji glifów 23 nut
-  (zmiana klatki w ROI każdej nuty, rozdzielczość ~27 ms), każde zagranie dopasowane do planu per wysokość dźwięku; narzut
-  (czas widziany minus plan) rośnie o ~0,003 s na delay w linii (2 s po 773 delayach) i po każdym z 6 wystąpień opada
-  o 0,03-0,06 s, dokładnie tyle, ile przewiduje model "3 ms na skok" (n-1 skoków mniej), a nie model prostego łańcucha.
-  Poprawka 1: timing.pause_values(czas, n komórek, hop_ms) = czas + (n - delaye przerwy) x hop_ms (zaokrąglone do 0,01 s,
-  jeszcze jeden delay, gdy dodatek przekroczy 10 s). Nagranie po niej (ten sam pomiar): czas widziany idzie za planem
-  prostego łańcucha z dokładnością do ±0,02 s przy wszystkich 6 powtórzeniach, skoku nie ma.
-  Poprawka 2 (użytkownik: "jest lepiej, ale super by było idealnie"): ten sam narzut zostawał w całym łańcuchu (piosenka
-  kończyła się o 2,3 s za późno, tempo ~1,8 % wolniejsze). timing.plan_chain(..., hop_ms) odejmuje od zaokrąglanego czasu
-  liczbę delayów x hop_ms (każda część przerwy > 10 s to osobny delay; minimum 5 cs zostaje). Odejmowanie przesuwa
-  zaokrąglenia, więc ten sam fragment ma w dwóch miejscach wartości różne o 1 cs i find_repeats gubił fragmenty (721
-  komórek zamiast 710): fold_repeats(..., same_as=plan bez narzutu) szuka powtórzeń po planie bez narzutu, a wartości
-  bierze ze skompensowanego (przerwa = własne komórki wystąpienia + (n - delaye przerwy) x hop_ms). Struktura (komórki,
-  nuty, linki) piosenki użytkownika jest taka sama jak bez narzutu, więc po zmianie wystarczy Set Delays od delaya 1
-  (zmienia się 201 z 710 wartości; przerwy wychodzą 3,22 / 4,00 / 4,00 jak bez narzutu, bo skrócenie komórek fragmentu
-  i dodatek się znoszą).
-  Pole "Game adds to every delay (ms)" w Advanced ("Song timing", domyślnie 3,0, zapisywane pod "hop_ms", zmiana planuje
-  piosenkę od nowa, nie w trakcie biegu; 0 = bez kompensacji, jak przedtem). 3 ms to pomiar na jednym komputerze:
-  stała do dostrojenia, nie prawo gry. Nie dało się rozstrzygnąć, czy narzut zależy od wartości delaya (modele "stały",
-  "do 1/60 s" i "proporcjonalny" dają ten sam błąd 0,077 s; regresja per wartość jest współliniowa).
-  Wynik w grze 2026-12-09 (cała piosenka, Set Delays od 1, nagranie 175 s): czas widziany minus plan to 0,00 s na początku
-  i -0,02 do -0,09 s na końcu (było do +2,3 s), bez skoków przy powtórzeniach; mały ujemny dryf (~-0,1 ms na delay)
-  znaczy, że ~2,9 ms byłoby dokładniejsze. Rozdzielczość pomiaru ~0,03 s: słuch ocenia użytkownik. Przy tempie, w którym
-  tick jest krótszy niż 5 cs + narzut, minimum delaya i tak spóźni piosenkę (tego nie da się nadrobić).
+- Narzut gry (2026-12-09/10). Gra przedłuża każdy delay o ok. 3 ms (zmierzone na komputerze użytkownika: zrzuty ekranu w
+  ~37 klatkach/s, początki animacji glifów 23 nut, każde zagranie dopasowane do planu per wysokość dźwięku, rozdzielczość
+  ~27 ms; FPS gry 113-143): po 641 delayach piosenka kończyła się o ~2 s za późno (tempo ~1,8 % wolniejsze), a po każdym z
+  6 wystąpień powtórzonego fragmentu linia główna ruszała o (n-1) x 3 ms = 0,05-0,08 s za wcześnie (fragment to n delayów,
+  przerwa za niego jeden). Użytkownik usłyszał to przy powtórzeniach ("idzie dalej za szybko").
+  Próbowałem to naprawić: dodatek do przerwy (commit c3bf824), potem odejmowanie narzutu od każdego delaya w plan_chain z
+  jednym polem "Game adds to every delay (ms)" (commit cd70184). W grze zadziałało (po całej piosence odchyłka czasu
+  zagrania od planu w ±0,1 s, skoków po powtórzeniach nie było). DECYZJA UŻYTKOWNIKA 2026-12-10: "nie dodawaj sztucznie
+  sekund... to zwykłe makro do robienia piosenek ma być proste do użytkowania dla innych", piosenki nie zmieniać przez
+  zaokrąglanie, tego, co robi gra, nie poprawiać. Cofnięte (pliki z 26a5d37), pole usunięte: plan to dokładne czasy z
+  piosenki. Skutki, o których użytkownik wie: piosenka w grze kończy się ok. 2 s później niż w planie, a po każdym
+  powtórzonym fragmencie (opcja Repeats, domyślnie wyłączona) linia główna rusza o ok. 0,05-0,08 s za wcześnie.
+  Gdyby to wróciło jako problem: przerwa za fragment złożona z tylu delayów co fragment (te same wartości) wyrównuje skoki
+  bez żadnej stałej, ale oszczędza tylko połączenia z nutami (~190 klików), nie delaye.
+  Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona przez użytkownika: wymagałaby zmiany czasów
+  piosenki; więcej powtórzeń/mniej delayów nie badane (przerwane po tej decyzji).
 - NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).

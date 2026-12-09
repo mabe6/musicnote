@@ -38,27 +38,20 @@ def song_time(tick, tempo, tempo_changes):
     return total + (tick - cursor) / current
 
 
-def plan_chain(notes_by_tick, tempo, tempo_changes, hop_ms=0.0):
+def plan_chain(notes_by_tick, tempo, tempo_changes):
     """Komórki łańcucha w kolejności siatki. Zaokrągla czas od początku piosenki, nie każdy delay osobno.
 
     Delay ticka t kończy się w song_time(t + 1) (tak jak dotąd: pierwszy delay liczy też tick 0).
-    hop_ms: o tyle gra przedłuża każdy delay, przez który przechodzi sygnał (liczy się też ten delay), więc suma wartości
-    do końca ticka to song_time minus liczba delayów × hop_ms; bez tego piosenka kończy się o kilka sekund za późno.
     """
-    cells, prev, hop = [], 0, hop_ms / 10
-
-    def end_of(tick, delays):  # cs in the chain's own time at which the delay of `tick` ends, after `delays` delays
-        return math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 - delays * hop + 0.5)
-
+    cells, prev = [], 0
     for tick in sorted(t for t, keys in notes_by_tick.items() if keys):
-        gap = end_of(tick, len(cells) + 1) - prev
+        target = math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 + 0.5)
+        gap = target - prev
         if gap < DELAY_MIN_CS:
             cells.append(Cell(DELAY_MIN_CS, tick))  # nadwyżkę odrobią następne delaye
             prev += DELAY_MIN_CS
             continue
         parts = math.ceil(gap / DELAY_MAX_CS)
-        target = end_of(tick, len(cells) + parts)  # each part is a delay of its own
-        gap = target - prev
         for i in range(parts):
             value = gap * (i + 1) // parts - gap * i // parts
             cells.append(Cell(value, tick if i == parts - 1 else None))
@@ -103,34 +96,16 @@ def find_repeats(tokens, min_len):
     return sorted(found, key=lambda stretch: stretch[1][0])
 
 
-def pause_values(total_cs, length, hop_ms=0.0):
-    """Wartości delayów przerwy za fragment z `length` komórek i czasem total_cs.
-
-    Każdy delay, przez który przechodzi sygnał, trwa w grze o hop_ms dłużej niż jego wartość. Fragment to `length`
-    takich skoków, przerwa tylko tyle, ile ma delayów, więc dostaje różnicę: inaczej linia główna rusza za wcześnie.
-    """
-    parts = math.ceil(total_cs / DELAY_MAX_CS)
-    while True:
-        want = total_cs + max(0, math.floor((length - parts) * hop_ms / 10 + 0.5))
-        if math.ceil(want / DELAY_MAX_CS) <= parts:   # the extra can need one more delay: then it has one hop more
-            return [want * (p + 1) // parts - want * p // parts for p in range(parts)]
-        parts += 1
-
-
-def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN, hop_ms=0.0, same_as=None):
+def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
     """Powtórzony fragment budujemy raz, a łańcuch odpala go z każdego miejsca, w którym gra.
 
     Każde wystąpienie zastępuje jeden delay przerwy (wartość = czas fragmentu, kilka, gdy > 10 s), a delay tuż przed nim
     odpala dodatkowo pierwszy delay fragmentu. Fragmenty stoją na końcu siatki i nie łączą się z niczym dalej.
-    Czasy komórek zostają te same (z hop_ms: także z narzutem gry na każdy delay, patrz pause_values), więc każda nuta
-    gra w tej samej sekundzie co w prostym łańcuchu.
-    same_as: ten sam łańcuch zaplanowany bez narzutu (te same komórki); po nim szukamy powtórzeń, bo odejmowanie narzutu
-    przesuwa zaokrąglenia i w każdym miejscu fragment ma o 1 cs inne wartości. Wartości bierzemy z `chain`.
+    Czasy komórek zostają te same, więc każda nuta gra w tej samej sekundzie co w prostym łańcuchu.
     """
-    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ())
-              for c in (same_as if same_as is not None and len(same_as) == len(chain) else chain)]
+    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
     stretches = [(length, starts) for length, starts in find_repeats(tokens, min_len)
-                 if len(starts) * len(pause_values(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]), length, hop_ms))
+                 if len(starts) * math.ceil(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]) / DELAY_MAX_CS)
                  < (len(starts) - 1) * length]  # the pause delays must cost less than the cells they replace
     if not stretches:
         return chain
@@ -144,7 +119,9 @@ def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN, hop_ms=0.0, same_as=N
             continue
         length = stretches[k][0]
         starters.setdefault(len(main) - 1, []).append(k)
-        main += [Cell(value, None) for value in pause_values(sum(c.value_cs for c in chain[i:i + length]), length, hop_ms)]
+        total = sum(c.value_cs for c in chain[i:i + length])
+        parts = math.ceil(total / DELAY_MAX_CS)
+        main += [Cell(total * (p + 1) // parts - total * p // parts, None) for p in range(parts)]
         i += length
     fragments, first = [], []
     for length, starts in stretches:
@@ -254,12 +231,6 @@ def tool_gui_points(width, height):
     return (2 + 0.075 * width, TOPBAR_INSET + 0.14 * area), (148.0, TOPBAR_INSET + 0.2 * area + 170)
 
 
-# Tabela kolorów narzędzia 3: (górna granica czasu delaya w setnych s, rząd palety, numer w rzędzie); ostatni wiersz
-# ma granicę None (wszystko wolniejsze). Ten sam czas ma ten sam kolor w każdej piosence; granice to wybór, nie pomiar.
-# Domyślnie od czerwonego (najszybszy) przez pomarańczowy, żółty, zielony, cyjan, niebieski średni, niebieski, fiolet do purpury.
-DEFAULT_COLOURS = ((10, 6, 10), (15, 6, 0), (25, 6, 1), (40, 3, 3), (60, 2, 3), (100, 2, 6), (200, 2, 7), (500, 3, 8),
-                   (None, 5, 10))
-
 # Kolor każdej komórki palety (rząd 0..12, numer w rzędzie), odczytany ze zrzutu okna 1920 x 1009: tylko do rysowania wyboru.
 PALETTE_COLOURS = tuple(tuple("#" + c for c in row.split()) for row in (
     "2a472e 516d53 008e9a 1b2934 2154b9 0010b0 0010b0",
@@ -275,22 +246,6 @@ PALETTE_COLOURS = tuple(tuple("#" + c for c in row.split()) for row in (
     "6f412a bc9a5d c7ac77 cabfa3 bbb3b2 cdcdcd d7c59a cc8e69 7c5c46",
     "70594c a1834f 957977 958988 aba89e af9483 966766 a05f35",
     "584337 7f683f 635f62 a3a2a5 69665c 5a4c42 6a3909"))
-
-
-def valid_colours(table):
-    """Czy tabela kolorów jest używalna: wiersze (granica, rząd, numer), granice rosnące, ostatni wiersz bez granicy."""
-    try:
-        rows = [tuple(row) for row in table]
-    except TypeError:
-        return False
-    if not rows or isinstance(table, str) or any(len(row) != 3 for row in rows):
-        return False
-    limits = [row[0] for row in rows]
-    cells_ok = all(type(r) is int and type(n) is int and 0 <= r <= 12 and 0 <= n < 13 - abs(r - 6)
-                   for _, r, n in rows)
-    limits_ok = (limits[-1] is None and all(type(v) is int and v > 0 for v in limits[:-1])
-                 and all(a < b for a, b in zip(limits[:-2], limits[1:-1])))
-    return cells_ok and limits_ok
 
 
 def palette_size(width, height):
@@ -314,26 +269,74 @@ def palette_points(width, height, cells):
     return points
 
 
-def colour_row(value_cs, table):
-    """Numer wiersza tabeli kolorów dla delaya o tej wartości: pierwszy, którego granicy delay nie przekracza."""
-    return next(i for i, (limit, _, _) in enumerate(table) if limit is None or value_cs <= limit)
+def colour_distance(hex_a, hex_b):
+    """Odległość dwóch kolorów '#rrggbb' w CIE Lab (dE76): ok. 2 ledwo widać, 20 i więcej to wyraźnie inny kolor."""
+    return math.dist(_lab(hex_a), _lab(hex_b))
 
 
-def colour_speeds(chain, table=DEFAULT_COLOURS):
-    """[(wartość_cs, ile delayów, wiersz tabeli kolorów)] od najszybszego: jakie prędkości ma piosenka i co dostaną."""
-    counts = {}
-    for cell in chain:
-        counts[cell.value_cs] = counts.get(cell.value_cs, 0) + 1
-    return [(value, count, colour_row(value, table)) for value, count in sorted(counts.items())]
+def _lab(colour):
+    linear = [(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+              for c in (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))]
+    x = (0.4124 * linear[0] + 0.3576 * linear[1] + 0.1805 * linear[2]) / 0.95047
+    y = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    z = (0.0193 * linear[0] + 0.1192 * linear[1] + 0.9505 * linear[2]) / 1.08883
+    x, y, z = ((t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116) for t in (x, y, z))
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
 
 
-def paint_groups(chain, table=DEFAULT_COLOURS):
-    """[(wiersz tabeli, [komórki])] w kolejności tabeli; kolor zależy tylko od czasu delaya, nie od piosenki."""
+def _hue_key(colour):
+    """Tęcza: czerwony, pomarańczowy, żółty, zielony, cyjan, niebieski, fiolet, róż; szarości i brązy na końcu."""
+    lightness, a, b = _lab(colour)
+    if math.hypot(a, b) < 15:
+        return 1, lightness
+    return 0, (math.atan2(b, a) - 0.6) % (2 * math.pi)
+
+
+def hue_order(colours):
+    return sorted(colours, key=_hue_key)
+
+
+DARKEST_LIGHTNESS = 35   # CIE L (0 black .. 100 white): darker palette cells are used only when the others run out
+
+
+def _farthest_first():
+    """Komórki palety (rząd, numer) w kolejności: każda następna najdalej od wszystkich dotychczasowych (w oczach).
+
+    Pierwsze m komórek to więc zestaw m kolorów rozstawionych najszerzej, jaki da się wybrać z palety.
+    """
+    cells = [(row, number) for row, colours in enumerate(PALETTE_COLOURS) for number in range(len(colours))]
+    labs = [_lab(PALETTE_COLOURS[row][number]) for row, number in cells]
+    chosen = [max(range(len(cells)), key=lambda i: math.hypot(labs[i][1], labs[i][2]))]  # start: the most vivid colour
+    nearest = [math.dist(lab, labs[chosen[0]]) for lab in labs]
+    while len(chosen) < len(cells):
+        left = [i for i in range(len(cells)) if i not in chosen]
+        bright = [i for i in left if labs[i][0] >= DARKEST_LIGHTNESS]  # a dark colour hides on a black delay: last
+        best = max(bright or left, key=lambda i: nearest[i])
+        chosen.append(best)
+        nearest = [min(d, math.dist(lab, labs[best])) for d, lab in zip(nearest, labs)]
+    return [cells[i] for i in chosen]
+
+
+COLOUR_ORDER = _farthest_first()
+
+
+def time_colours(times):
+    """Komórka palety (rząd, numer) dla każdego z różnych czasów delayów piosenki (rosnąco): każdy czas swój kolor.
+
+    Bierzemy tyle pierwszych komórek z COLOUR_ORDER, ile jest czasów (najbardziej różne od siebie), i dajemy je od
+    najszybszego do najwolniejszego w kolejności tęczy. Ten sam czas w innej piosence może dostać inny kolor.
+    shortcut: powyżej 127 czasów kolory się powtarzają (paleta nie ma więcej), a pewnie nikt nie ma tylu czasów.
+    """
+    cells = [COLOUR_ORDER[i % len(COLOUR_ORDER)] for i in range(len(times))]
+    return sorted(cells, key=lambda cell: _hue_key(PALETTE_COLOURS[cell[0]][cell[1]]))
+
+
+def paint_groups(chain):
+    """[(czas w setnych s, [komórki])]: jedna grupa na każdy czas, od najszybszego."""
     groups = {}
     for i, cell in enumerate(chain):
-        groups.setdefault(colour_row(cell.value_cs, table), []).append(i)
+        groups.setdefault(cell.value_cs, []).append(i)
     return sorted(groups.items())
-
 
 def paint_seconds(groups, frame_s):
     """Grupa koloru: klik w paletę i w każdy delay po 3 klatki, plus 2 klatki czekania po kliku w paletę."""

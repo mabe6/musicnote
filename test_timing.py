@@ -51,33 +51,6 @@ class PlanChainTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             timing.plan_chain({0: [40]}, 0.0, {})
 
-    def test_the_overhead_the_game_adds_to_every_delay_is_taken_off_each_delay(self):
-        # measured in game: ~3 ms more than the value for every delay the signal passes, so the song ran ~2 s late
-        # at its end; 10 t/s with 1 cs of overhead: 9 cs + 1 cs = 10 cs a tick
-        chain = timing.plan_chain({t: [40] for t in range(5)}, 10.0, {}, hop_ms=10)
-        self.assertEqual(values(chain), [9] * 5)
-
-    def test_with_the_overhead_every_note_plays_within_half_a_cs_of_the_song_time(self):
-        for tempo, step in ((7.0, 2), (18.0, 1)):
-            notes = {t: [40] for t in range(0, 300, step)}
-            game = 0.0
-            for cell in timing.plan_chain(notes, tempo, {}, hop_ms=3):
-                game += cell.value_cs + 0.3
-                self.assertLessEqual(abs(game - timing.song_time(cell.tick + 1, tempo, {}) * 100), 0.5 + 1e-9)
-
-    def test_every_delay_of_a_long_gap_pays_its_own_overhead(self):
-        chain = timing.plan_chain({0: [40], 15: [40]}, 1.0, {}, hop_ms=10)   # 3 delays: 100 + 750 + 750 cs
-        self.assertEqual(values(chain), [99, 749, 749])
-        self.assertEqual(sum(values(chain)) + 3, 1600)
-
-    def test_a_tick_the_game_cannot_play_that_fast_still_gets_the_minimum(self):
-        chain = timing.plan_chain({t: [40] for t in range(20)}, 20.0, {}, hop_ms=10)   # 5 cs a tick, 4 cs left
-        self.assertEqual(set(values(chain)), {timing.DELAY_MIN_CS})
-
-    def test_without_the_overhead_nothing_changes(self):
-        notes = {t: [40] for t in range(40)}
-        self.assertEqual(timing.plan_chain(notes, 18.0, {}, hop_ms=0), timing.plan_chain(notes, 18.0, {}))
-
 
 class PlanBatchesTest(unittest.TestCase):
     def test_one_batch_per_note_and_slot_biggest_note_first(self):
@@ -132,7 +105,7 @@ class PaletteTest(unittest.TestCase):
         for width, height, size, _ in self.MEASURED:
             self.assertAlmostEqual(timing.palette_size(width, height), size, delta=1, msg=(width, height))
 
-    CELLS = [(row, number) for _, row, number in timing.DEFAULT_COLOURS]
+    CELLS = [(6, 10), (6, 0), (6, 1), (3, 3), (2, 3), (2, 6), (2, 7), (3, 8), (5, 10)]   # nine cells the palette was measured on
 
     def test_every_colour_lands_on_its_cell_in_every_measured_window(self):
         # cele odczytane z pomiaru: środek komórki (rząd, numer) = x_ref * bok / 397, górna krawędź + (y_ref - 350) * bok / 397
@@ -159,41 +132,40 @@ class PaletteTest(unittest.TestCase):
 
 
 class PaintColoursTest(unittest.TestCase):
-    TABLE = ((10, 6, 10), (25, 6, 0), (None, 5, 10))
-
-    def test_a_delay_takes_the_first_row_whose_limit_it_does_not_pass(self):
-        self.assertEqual([timing.colour_row(v, self.TABLE) for v in (5, 10, 11, 25, 26, 1000)], [0, 0, 1, 1, 2, 2])
-
-    def test_every_speed_of_the_song_is_listed_with_its_count_and_colour_row_slowest_last(self):
+    def test_groups_are_one_per_time_slowest_last_and_hold_every_cell_once(self):
         chain = [timing.Cell(v, None) for v in (50, 8, 30, 50, 8)]
-        self.assertEqual(timing.colour_speeds(chain, self.TABLE), [(8, 2, 0), (30, 1, 2), (50, 2, 2)])
-
-    def test_groups_are_in_table_order_and_hold_every_cell_once(self):
-        chain = [timing.Cell(v, None) for v in (50, 8, 30, 50, 8)]
-        self.assertEqual(timing.paint_groups(chain, self.TABLE), [(0, [1, 4]), (2, [0, 2, 3])])
-
-    def test_the_same_time_has_the_same_colour_in_every_song(self):
-        quick = [timing.Cell(v, None) for v in (5, 25)]
-        slow = [timing.Cell(v, None) for v in (25, 900)]
-        self.assertIn((2, [1]), timing.paint_groups(quick))   # 0,25 s: the third colour
-        self.assertIn((2, [0]), timing.paint_groups(slow))
+        self.assertEqual(timing.paint_groups(chain), [(8, [1, 4]), (30, [2]), (50, [0, 3])])
 
     def test_paint_time(self):
         # grupa: klik w paletę i w każdy delay po 3 klatki, plus 2 klatki czekania po kliku w paletę
         self.assertAlmostEqual(timing.paint_seconds([(0, [0, 1])], 0.1), 3 * 0.3 + 0.2)
 
-    def test_the_default_table_is_valid_and_has_nine_colours(self):
-        self.assertTrue(timing.valid_colours(timing.DEFAULT_COLOURS))
-        self.assertEqual(len(timing.DEFAULT_COLOURS), 9)
+    def test_every_time_gets_a_palette_cell_of_its_own(self):
+        for count in (1, 2, 9, 16, 40, 127):
+            cells = timing.time_colours(list(range(count)))
+            self.assertEqual(len(set(cells)), count)
+            for row, number in cells:
+                self.assertTrue(0 <= row <= 12 and 0 <= number < 13 - abs(row - 6), (row, number))
 
-    def test_a_table_must_rise_use_real_palette_cells_and_end_open(self):
-        self.assertTrue(timing.valid_colours([[10, 6, 10], [None, 5, 10]]))
-        for bad in ([[20, 6, 10], [10, 5, 10], [None, 5, 10]],   # limits do not rise
-                    [[10, 0, 7], [None, 5, 10]],                  # row 0 has cells 0..6
-                    [[10, 6, 10], [20, 5, 10]],                   # the last row has no limit
-                    [[10, 6, 10], [None, 5, 10, 1]], [], "x", None):
-            self.assertFalse(timing.valid_colours(bad), bad)
+    def test_the_colours_of_up_to_16_times_look_clearly_different(self):
+        # the real song has 16 different delay times; CIE Lab distance 20 is "clearly another colour"
+        for count in (2, 5, 9, 16):
+            hexes = [timing.PALETTE_COLOURS[row][number] for row, number in timing.time_colours(list(range(count)))]
+            nearest = min(timing.colour_distance(a, b) for i, a in enumerate(hexes) for b in hexes[i + 1:])
+            self.assertGreaterEqual(nearest, 20, (count, nearest))
 
+    def test_the_colours_run_through_the_rainbow_from_the_fastest_time_to_the_slowest(self):
+        hexes = [timing.PALETTE_COLOURS[row][number] for row, number in timing.time_colours(list(range(7)))]
+        self.assertEqual(timing.hue_order(hexes), hexes)   # already in order: red first, violet or pink last
+
+    def test_the_same_times_always_get_the_same_colours(self):
+        self.assertEqual(timing.time_colours([11, 22, 50]), timing.time_colours([11, 22, 50]))
+
+    def test_more_times_than_palette_cells_still_get_a_colour_each(self):
+        self.assertEqual(len(timing.time_colours(list(range(200)))), 200)
+
+    def test_without_times_there_are_no_colours(self):
+        self.assertEqual(timing.time_colours([]), [])
 
 class Tool6GroupsTest(unittest.TestCase):
     def test_groups_by_value_in_order_of_first_cell(self):
@@ -246,64 +218,6 @@ class FoldRepeatsTest(unittest.TestCase):
             if cell.tick is not None:
                 self.assertAlmostEqual(seconds, flat[cell.tick])   # the phrase: its first play
         self.assertAlmostEqual(timing.cell_times(folded)[8], flat[16])  # the last note, after both pauses
-
-    def hop_times(self, chain, hop_cs):
-        """Game seconds when every cell plays if each delay the signal passes also costs hop_cs (the game's overhead)."""
-        times, out = [None] * len(chain), {}
-        for a, b in timing.chain_edges(chain):
-            out.setdefault(a, []).append(b)
-        times[0], todo = chain[0].value_cs + hop_cs, [0]
-        while todo:
-            i = todo.pop()
-            for j in out.get(i, ()):
-                t = times[i] + chain[j].value_cs + hop_cs
-                if times[j] is None or t < times[j]:
-                    times[j] = t
-                    todo.append(j)
-        return times
-
-    def test_the_pause_adds_the_overhead_of_the_delays_it_replaces_so_the_main_line_does_not_get_ahead(self):
-        # measured in game: every delay a signal passes takes ~3 ms longer than its value, and the pause is one delay
-        # where the phrase is `length` delays: without the extra the main line goes on early, after each phrase
-        notes, chain = song([50], P, Q, P, [51])
-        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)   # 1 cs a delay
-        self.assertEqual([c.value_cs for c in folded if c.tick is None], [54, 54])   # 50 + (5 - 1) * 1
-        flat = dict(zip((c.tick for c in chain), self.hop_times(chain, 1)))
-        for cell, t in zip(folded, self.hop_times(folded, 1)):
-            if cell.tick is not None:
-                self.assertEqual(t, flat[cell.tick])   # every note plays at the straight chain's second, overhead included
-
-    def test_a_phrase_is_found_by_its_plan_without_the_overhead_whose_rounding_differs_in_each_place(self):
-        # 12 t/s: a tick is 8,33 cs, the phrase comes again 12 cells = exactly 100 cs later, but taking 0,3 cs off each
-        # delay shifts the rounding by 3,6 cs there: the values of the two places no longer match
-        notes, plain = song([50], P, Q, Q[:2], P, [51], tempo=12.0)   # the phrase at cells 1-5 and 13-17
-        compensated = timing.plan_chain(notes, 12.0, {}, hop_ms=3)
-        values = [c.value_cs for c in compensated]
-        self.assertNotEqual(values[1:6], values[13:18])
-        self.assertEqual(len(timing.fold_repeats(compensated, notes, 5, hop_ms=3)), len(compensated))   # not found
-        folded = timing.fold_repeats(compensated, notes, 5, hop_ms=3, same_as=plain)
-        self.assertEqual(len(folded), len(compensated) - 3)   # 10 cells become 2 pauses and 5 cells at the end
-        self.assertEqual([c.value_cs for c in folded if c.tick is None],   # each pause: its own cells + 4 x 0,3 cs
-                         [sum(values[1:6]) + 1, sum(values[13:18]) + 1])
-
-    def test_the_overhead_is_rounded_to_the_game_step_and_is_zero_without_it(self):
-        notes, chain = song([50], P, Q, P, [51])
-        self.assertEqual([c.value_cs for c in timing.fold_repeats(chain, notes, 5, hop_ms=3) if c.tick is None], [51, 51])
-        self.assertEqual([c.value_cs for c in timing.fold_repeats(chain, notes, 5, hop_ms=0) if c.tick is None], [50, 50])
-
-    def test_the_overhead_of_a_split_pause_counts_one_delay_per_part(self):
-        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # 15 cells of 1 s
-        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)
-        parts = [c.value_cs for c in folded[1:3]]
-        self.assertEqual(sum(parts), 1500 + 13)   # 15 cells replaced by 2 delays: 13 hops fewer
-        self.assertTrue(all(value <= timing.DELAY_MAX_CS for value in parts))
-
-    def test_the_extra_never_pushes_a_pause_over_the_game_limit(self):
-        notes, chain = song([50], P * 2, Q, P * 2, [51], tempo=1.0)   # 10 cells of 1 s: exactly one full delay of 10 s
-        folded = timing.fold_repeats(chain, notes, 5, hop_ms=10)
-        pauses = [c.value_cs for c in folded if c.tick is None]
-        self.assertEqual(sum(pauses), 2 * (1000 + 10 - 2))   # two pauses of two delays each: 10 cells -> 2 hops
-        self.assertTrue(all(value <= timing.DELAY_MAX_CS for value in pauses))
 
     def test_the_notes_of_the_second_play_are_not_connected_again(self):
         notes, chain = song([50], P, Q, P, [51])
