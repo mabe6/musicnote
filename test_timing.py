@@ -94,6 +94,74 @@ class ToolGuiTest(unittest.TestCase):
         self.assertTrue(409 <= delay_field[1] <= 427, delay_field)
 
 
+class PaletteTest(unittest.TestCase):
+    # (szerokość, wysokość klienta okna gry, bok panelu palety, jego górna krawędź): pomiar w grze, 17 rozmiarów okna
+    MEASURED = [(800, 599, 266, 170), (984, 661, 266, 207), (1284, 761, 273, 263), (1084, 911, 266, 357),
+                (1584, 861, 333, 293), (1884, 599, 266, 170), (884, 961, 266, 387), (1920, 1009, 397, 350),
+                (984, 961, 266, 387), (1284, 961, 273, 383), (1484, 961, 313, 363), (1684, 911, 353, 313),
+                (1904, 761, 297, 251), (1384, 861, 293, 313), (1234, 661, 266, 207), (1584, 961, 333, 353)]
+
+    def test_panel_size_follows_what_was_measured(self):
+        for width, height, size, _ in self.MEASURED:
+            self.assertAlmostEqual(timing.palette_size(width, height), size, delta=1, msg=(width, height))
+
+    def test_every_colour_lands_on_its_cell_in_every_measured_window(self):
+        # cele odczytane z pomiaru: środek komórki (rząd, numer) = x_ref * bok / 397, górna krawędź + (y_ref - 350) * bok / 397
+        for width, height, size, top in self.MEASURED:
+            scale = size / 397
+            expected = []
+            for row, number in timing.PALETTE_LADDER:
+                count = 13 - abs(row - 6)
+                expected.append((scale * (198 + (number - (count - 1) / 2) * 27.4), top + scale * (48.3 + 20.6 * row)))
+            for (x, y), (ex, ey) in zip(timing.palette_points(width, height), expected):
+                self.assertAlmostEqual(x, ex, delta=1.5, msg=(width, height))
+                self.assertAlmostEqual(y, ey, delta=1.5, msg=(width, height))
+
+    def test_red_cell_in_the_maximized_window_is_where_the_screenshot_shows_it(self):
+        x, y = timing.palette_points(1920, 1009)[0]  # czerwony, rząd 6 numer 10
+        self.assertAlmostEqual(x, 307.6, delta=1.5)
+        self.assertAlmostEqual(y, 522.0 - 0, delta=1.5)
+
+    def test_there_is_one_cell_and_one_name_per_colour(self):
+        self.assertEqual(len(timing.PALETTE_LADDER), len(timing.PALETTE_NAMES))
+        self.assertEqual(len(set(timing.PALETTE_LADDER)), len(timing.PALETTE_LADDER))
+        for row, number in timing.PALETTE_LADDER:
+            self.assertTrue(0 <= row <= 12 and 0 <= number < 13 - abs(row - 6))
+
+
+class SpeedClassTest(unittest.TestCase):
+    def test_fastest_is_the_first_colour_and_slowest_the_last(self):
+        last = len(timing.PALETTE_LADDER) - 1
+        self.assertEqual(timing.speed_class(6, 6, 78, len(timing.PALETTE_LADDER)), 0)
+        self.assertEqual(timing.speed_class(78, 6, 78, len(timing.PALETTE_LADDER)), last)
+
+    def test_scale_is_logarithmic(self):
+        # geometryczny środek 6..96 to 24: równo w połowie klas
+        self.assertEqual(timing.speed_class(24, 6, 96, 9), 4)
+
+    def test_equal_values_get_the_first_colour(self):
+        self.assertEqual(timing.speed_class(50, 50, 50, 9), 0)
+
+    def test_slower_never_gets_an_earlier_colour(self):
+        classes = [timing.speed_class(v, 5, 1000, 9) for v in range(5, 1001)]
+        self.assertEqual(classes, sorted(classes))
+
+
+class PaintGroupsTest(unittest.TestCase):
+    def test_groups_from_the_fastest_class_with_every_cell_once(self):
+        chain = [timing.Cell(v, None) for v in (50, 100, 50, 50, 100)]
+        groups = timing.paint_groups(chain)
+        self.assertEqual(groups, [(0, [0, 2, 3]), (len(timing.PALETTE_LADDER) - 1, [1, 4])])
+
+    def test_one_value_means_one_group(self):
+        chain = [timing.Cell(50, None)] * 3
+        self.assertEqual(timing.paint_groups(chain), [(0, [0, 1, 2])])
+
+    def test_paint_time(self):
+        # grupa: klik w paletę i w każdy delay po 3 klatki, plus 2 klatki czekania po kliku w paletę
+        self.assertAlmostEqual(timing.paint_seconds([(0, [0, 1])], 0.1), 3 * 0.3 + 0.2)
+
+
 class Tool6GroupsTest(unittest.TestCase):
     def test_groups_by_value_in_order_of_first_cell(self):
         chain = [timing.Cell(7, 0), timing.Cell(6, 1), timing.Cell(7, 2), timing.Cell(6, None)]

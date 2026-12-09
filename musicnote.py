@@ -75,7 +75,7 @@ status_text = ""
 status_hide_id = None
 STATUS_MS = 15000       # a message that is not about a running job goes away after this
 target_slots = []       # captures of the picked note the next F5s will set
-JOB_TITLES = {"build": "Make Song", "delays": "Set Delays", "fix": "Fix delay"}
+JOB_TITLES = {"build": "Make Song", "delays": "Set Delays", "paint": "Paint Delays", "fix": "Fix delay"}
 notes_by_tick = {}      # tick -> list of NBS keys (only 33..57, no Tempo Changer)
 grid_problem = None     # why the dots can't be placed
 tick_positions = None   # screen position of every delay cell, or None
@@ -541,7 +541,7 @@ def refresh_labels():
                    bg=TARGET_BG if target == what else button_bg)
     what = target or next_missing()
     job = job_var.get()
-    for part, button in (("build", make_song_btn), ("delays", set_delays_btn), ("fix", fix_btn)):
+    for part, button in (("build", make_song_btn), ("delays", set_delays_btn), ("paint", paint_btn), ("fix", fix_btn)):
         button.config(bg=SELECTED_BG if job == part else button_bg)
     if grid_problem:
         line = f"Grid: {grid_problem}"
@@ -562,10 +562,17 @@ def tool_gui_points():
     left, top, right, bottom = bounds
     return tuple((round(left + x), round(top + y)) for x, y in timing.tool_gui_points(right - left, bottom - top))
 
+def palette_points():
+    """Screen positions of tool 3's palette colours (timing.PALETTE_LADDER), worked out from the Roblox window."""
+    left, top, right, bottom = saved["window_bounds"]
+    return [(round(left + x), round(top + y)) for x, y in timing.palette_points(right - left, bottom - top)]
+
 # ---------------- Progress and time left ----------------
 def _estimate(part, todo):
-    """Seconds the batches (build) or value groups (delays) in `todo` take with the current settings."""
+    """Seconds the batches (build), colour groups (paint) or value groups (delays) in `todo` take with the current settings."""
     frame = 1 / max(1.0, _number(expected_fps_var))
+    if part == "paint":
+        return timing.paint_seconds(todo, frame)
     if part == "build":
         return timing.build_seconds(todo, frame, _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000,
                                     _number(wait_per_100_conn_var) / 100000)
@@ -578,6 +585,12 @@ def _delays_plan(first):
     done = entry["done"] if entry and entry["id"] == plan_id else 0
     return timing.tool6_groups(chain, first - 1), plan_id, done
 
+def _paint_plan():
+    """Paint Delays: colour groups, plan id and how many groups are painted."""
+    plan_id = checkpoint.fingerprint((chain, "paint"))
+    entry = saved["progress"].get("paint")
+    return timing.paint_groups(chain), plan_id, (entry["done"] if entry and entry["id"] == plan_id else 0)
+
 def _build_plan(first):
     """Make Song from delay number `first`: steps (batches), plan id and how many steps are connected."""
     batches = timing.plan_batches(chain, notes_by_tick, first - 1)
@@ -587,9 +600,17 @@ def _build_plan(first):
 
 def refresh_progress(*_):
     if not chain:
-        build_progress_var.set("load a song first")
-        delays_progress_var.set("load a song first")
+        for var in (build_progress_var, delays_progress_var, paint_progress_var):
+            var.set("load a song first")
         return
+    groups, _, done = _paint_plan()
+    if done >= len(groups):
+        paint_progress_var.set("done ✓")
+    elif done:
+        paint_progress_var.set(f"{sum(len(cells) for _, cells in groups[:done])}/{len(chain)} delays painted  ·  "
+                               f"~{_estimate('paint', groups[done:]):.0f} s left")
+    else:
+        paint_progress_var.set(f"{len(chain)} delays  ·  ~{_estimate('paint', groups):.0f} s")
     try:
         first = make_from_var.get()
     except tk.TclError:
@@ -973,6 +994,56 @@ def apply_delay_tool(settings, first=1):
     _log("Delays set.\n")
 
 
+def paint_delays_thread(settings, _first=1):
+    """Paint every delay with tool 3 (the palette must be open): one pass per speed class
+    (timing.paint_groups), the colour clicked in the palette, then every delay of that class.
+    Red = the shortest delay of the song ... purple = the longest. Always from delay 1; progress is kept per colour.
+    """
+    global current_tool
+
+    set_file_logging(settings["log"])
+    if settings["open_tool"]:
+        current_tool = None
+        equip_tool(3)
+        guard.wait(settings["tool6_open_s"])  # the palette opens like tool 6's window
+    colours = palette_points()
+    groups, plan_id, done = _paint_plan()
+    if done >= len(groups):
+        done = 0  # painting again is harmless
+    have = sum(len(cells) for _, cells in groups[:done])
+    legend = "".join(
+        f"  {timing.PALETTE_NAMES[klass]}: {_seconds_text(chain, cells)}, {len(cells)} delays\n" for klass, cells in groups)
+    _log(f"Paint Delays: colour by speed, fastest first:\n{legend}")
+    log.info("paint delays: song=%s delays=%d groups=%d settings=%s", song_name, len(chain), len(groups), settings)
+
+    for n, (klass, cells) in enumerate(groups, 1):
+        if n <= done:
+            continue
+        if pause_event.is_set():
+            _put_tool_away(settings, '3')
+            _status(f"Paused {have}/{len(chain)} delays  ·  F6 resumes")
+            _log(f"Paused with {have}/{len(chain)} delays painted. Press F6 in Roblox to resume.\n")
+            return
+        left = timing.paint_seconds(groups[n - 1:], frame_s)
+        _status(f"Paint Delays  {have}/{len(chain)} delays  ·  ~{left:.0f} s left\nF6 pause  ·  F7 stop", sticky=True)
+        move_and_click_abs(*colours[klass])
+        guard.wait(KEY_FRAMES * frame_s)
+        for cell in cells:
+            move_and_click_abs(*tick_positions[cell])
+        record_progress("paint", n, plan_id)
+        have += len(cells)
+    _put_tool_away(settings, '3')
+    _status("Delays painted")
+    root.after(0, job_var.set, "")
+    _log("Delays painted.\n")
+
+
+def _seconds_text(chain, cells):
+    """'0.50 s' or '0.11-0.12 s': the delay times of these cells."""
+    low, high = (f"{v / 100:.2f}" for v in (min(chain[c].value_cs for c in cells), max(chain[c].value_cs for c in cells)))
+    return f"{low} s" if low == high else f"{low}-{high} s"
+
+
 # ---------------- Play logic ----------------
 def play_song_thread(settings, first=1):
     """Runs the Make Song build from delay number `first`, one batch (note, capture slot) at a time:
@@ -1134,7 +1205,8 @@ def _problems(job):
     except ValueError as e:
         warnings.append(f"  ✗ {e}")
     try:
-        start = int({"build": make_from_var, "delays": delays_from_var, "fix": fix_delay_var}[job].get())
+        start = 1 if job == "paint" else int({"build": make_from_var, "delays": delays_from_var,
+                                              "fix": fix_delay_var}[job].get())
     except (ValueError, tk.TclError):
         pass
     number_ok = start is not None and 1 <= start <= len(chain)
@@ -1179,6 +1251,8 @@ def select_job(job):
     job_var.set(job)
     set_status(f"{JOB_TITLES[job]} ready\nPress F6 when ready  ·  F7 cancels", sticky=True)
     _log(f"{JOB_TITLES[job]} selected. Press F6 in Roblox when ready.\n")
+    if job == "paint":
+        _log("Hold tool 3 with the colour palette open (hexagons); if you see the colour wheel, click Less first.\n")
 
 def toggle_run(window):
     """F6: start the selected job; while a run is going, pause it."""
@@ -1225,7 +1299,7 @@ def toggle_run(window):
                 return
         job = play_song_thread
     else:
-        job = apply_delay_tool if job_name == "delays" else fix_delay_thread
+        job = {"delays": apply_delay_tool, "paint": paint_delays_thread}.get(job_name, fix_delay_thread)
 
     dirty_ack = None
     is_running = True  # set here, so a second F6 pauses instead of starting twice
@@ -1357,15 +1431,17 @@ make_from_var = tk.IntVar(value=1)    # Make Song starts at this delay number
 delays_from_var = tk.IntVar(value=1)  # Set Delays starts at this delay number
 build_progress_var = tk.StringVar()
 delays_progress_var = tk.StringVar()
+paint_progress_var = tk.StringVar()
 run_row = _row()
 buttons = []
 for line, (part, title, progress_var) in enumerate((("build", "Make Song", build_progress_var),
-                                                   ("delays", "Set Delays", delays_progress_var))):
+                                                   ("delays", "Set Delays", delays_progress_var),
+                                                   ("paint", "Paint Delays", paint_progress_var))):
     button = tk.Button(run_row, text=title, width=14, command=lambda p=part: select_job(p))
     button.grid(row=line, column=0, padx=2, pady=2)
     buttons.append(button)
     tk.Label(run_row, textvariable=progress_var, width=30, anchor="w").grid(row=line, column=1, padx=8)
-make_song_btn, set_delays_btn = buttons
+make_song_btn, set_delays_btn, paint_btn = buttons
 button_bg = make_song_btn.cget("bg")
 
 # Advanced: pick the delay number to start from, and the full table

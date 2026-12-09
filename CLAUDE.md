@@ -148,6 +148,27 @@ się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak po
   jego pozycje liczyć z okna jak GUI narzędzi 4 i 6 (pomiar na kilku rozmiarach), nie łapać ręcznie.
 - Wyłączanie "Show visuals" na czas budowy, jeśli skraca lag (najpierw zmierzyć).
 Zostały: 7 (powtórzenia) i 8 (opcje).
+## Kolorowanie delayów ("Paint Delays", 2026-12-09)
+- Trzecie zadanie obok Make Song / Set Delays: narzędzie 3 w ręku, przycisk, F6. Dla każdej klasy prędkości: klik w
+  komórkę palety, potem klik w każdy delay tej klasy (klik z narzędziem 3 maluje blok; sprawdzone w grze na delayu 3).
+  Bez pisania RGB i bez sprawdzania obrazu: tylko gotowa paleta (kod malarza do typowania RGB zbędny przy 9 kolorach).
+- Klasa = skala logarytmiczna czasu delaya od najkrótszego do najdłuższego w piosence (nie od delaya startu: kolory nie
+  zmieniają się przy wznawianiu): 9 klas, od najszybszych: czerwony, pomarańczowy, żółty, zielony, cyjan, niebieski
+  średni, niebieski, fiolet, purpura. Postęp i wznawianie jak Set Delays (po klasie), zawsze od delaya 1.
+- Panel palety (pomiar w grze na 17 rozmiarach okna, 139 z 139 komórek trafionych; współrzędne w kliencie okna gry):
+  kwadrat przy lewej krawędzi, bok = max(266, min(0,2·W + 16,2, 0,4·H − 7)), środek pionowy = 0,6·H − 57,5.
+  Siatka sześciokątna 13 rzędów po 7…13…7 komórek, wyśrodkowana poziomo, odstęp poziomy 27,4 / 397 boku, pionowy
+  20,6 / 397, rząd 0 na 48,3 / 397 od góry panelu. Użyte komórki (rząd, numer w rzędzie): czerwony (6,10), pomarańczowy
+  (6,0), żółty (6,1), zielony (3,3), cyjan (2,3), niebieski średni (2,6), niebieski (2,7), fiolet (3,8), purpura (5,10).
+- Test w grze 2026-12-09 (okno 1920 x 1009, FPS 30, 773 delayów, 9 klas, ale piosenka używa 8): bieg 91 s z 8 s startu
+  (781 klików); odczyt koloru KAŻDEGO delaya ze zrzutu (tylko w moich testach): 773/773 zgodne z klasą; ten sam wynik
+  przy starcie z zaznaczonym czerwonym i z fioletowym. Sondą (klik w kolor, zrzut panelu): każdy z 8 klików w paletę
+  wybiera właściwy kolor, panel zostaje paletą.
+- Pułapka: raz (pierwszy bieg) panel stał jako KOŁO KOLORÓW (Hue/Saturation/Value, przycisk "Less" zamiast "More") i
+  kliki w paletę trafiały w koło: delaye wyszły różowe i zielone. Przyczyny nie ustaliłem (nie dało się powtórzyć, kliknięcie
+  w zaznaczony kolor ani podwójne go nie otwiera). Makro tego nie widzi; przy wyborze zadania pisze w logu, że ma być
+  paleta sześciokątów, a przy kole kliknąć "Less". "Less" i "More" leżą w tym samym miejscu panelu.
+- Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17), kolor po wznowieniu w środku biegu.
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
 1. timing.py (bez windll/keyboard): plan partii z NBS, czasy delayów (zaokrąglanie od początku, limity),

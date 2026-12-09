@@ -139,6 +139,54 @@ def tool_gui_points(width, height):
     return (2 + 0.075 * width, TOPBAR_INSET + 0.14 * area), (148.0, TOPBAR_INSET + 0.2 * area + 170)
 
 
+# Komórki palety narzędzia 3 (rząd, numer w rzędzie) od czerwonego (najszybszy delay) do purpury (najwolniejszy).
+PALETTE_LADDER = ((6, 10), (6, 0), (6, 1), (3, 3), (2, 3), (2, 6), (2, 7), (3, 8), (5, 10))
+PALETTE_NAMES = ("red", "orange", "yellow", "green", "cyan", "blue", "dark blue", "violet", "purple")
+
+
+def palette_size(width, height):
+    """Bok kwadratowego panelu palety narzędzia 3 (okno gry width x height); zmierzone na 17 rozmiarach okna."""
+    return max(266.0, min(0.2 * width + 16.2, 0.4 * height - 7))
+
+
+def palette_points(width, height):
+    """Środki komórek PALETTE_LADDER (px od lewego górnego rogu okna gry).
+
+    Panel stoi przy lewej krawędzi, jego środek pionowy to 0,6 H - 57,5; siatka sześciokątna ma 13 rzędów po 7..13..7
+    komórek, wyśrodkowanych poziomo. Wymiary siatki zmierzone przy boku 397 px (okno 1920 x 1009), reszta proporcjonalnie.
+    """
+    size = palette_size(width, height)
+    scale = size / 397
+    top = 0.6 * height - 57.5 - (size - 1) / 2
+    points = []
+    for row, number in PALETTE_LADDER:
+        count = 13 - abs(row - 6)
+        points.append((scale * (198 + (number - (count - 1) / 2) * 27.4), top + scale * (48.3 + 20.6 * row)))
+    return points
+
+
+def speed_class(value_cs, low_cs, high_cs, classes):
+    """Klasa prędkości 0..classes-1 w skali logarytmicznej czasu: 0 = najkrótszy delay piosenki."""
+    if high_cs <= low_cs:
+        return 0
+    return int(math.log(value_cs / low_cs) / math.log(high_cs / low_cs) * (classes - 1) + 0.5)
+
+
+def paint_groups(chain):
+    """[(klasa, [komórki])] od najszybszej klasy; klasy liczone z całego łańcucha, więc nie zmieniają się przy wznawianiu."""
+    values = [cell.value_cs for cell in chain]
+    low, high = min(values), max(values)
+    groups = {}
+    for i, value in enumerate(values):
+        groups.setdefault(speed_class(value, low, high, len(PALETTE_LADDER)), []).append(i)
+    return sorted(groups.items())
+
+
+def paint_seconds(groups, frame_s):
+    """Grupa koloru: klik w paletę i w każdy delay po 3 klatki, plus 2 klatki czekania po kliku w paletę."""
+    return sum((len(cells) + 1) * 3 * frame_s + 2 * frame_s for _, cells in groups)
+
+
 def wait_after_note(base_s, per_cell_s, per_connection_s, cells_in_batch, connections_before):
     """Czekanie po kliku w nutę: baza + a × delaye w partii + b × połączenia już w budowie."""
     return base_s + per_cell_s * cells_in_batch + per_connection_s * connections_before
