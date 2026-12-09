@@ -116,6 +116,7 @@ class MacroTest(unittest.TestCase):
         musicnote.is_running = False
         musicnote.dirty_ack = None
         musicnote.open_tool_var.set(False)
+        musicnote.repeat_var.set(False)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -755,6 +756,66 @@ class MacroTest(unittest.TestCase):
         c0, c1, _ = CELLS
         self.assertEqual(self.clicks(), [c0, UNBIND, c0, c1, c0, (10, 500), c0, (20, 500)])
         self.assertIn("start button", self.output())
+
+    # ---- repeated fragments (option) ----
+    def repeating_song(self):
+        """24 ticks at 2 t/s: a 10-tick phrase twice, with different notes around it."""
+        phrase = [33, 40, 33, 33, 40, 40, 33, 40, 40, 33]
+        song = pynbs.new_file(tempo=2.0)
+        song.notes = [pynbs.Note(tick=t, layer=0, instrument=0, key=k)
+                      for t, k in enumerate([33] + phrase + [40, 40] + phrase + [33])]
+        path = os.path.join(tempfile.mkdtemp(), "r.nbs")
+        song.save(path)
+        return path
+
+    def load_repeating(self, folded):
+        musicnote.repeat_var.set(folded)
+        musicnote.load_song(self.repeating_song())
+
+    def test_repeats_are_off_until_ticked(self):
+        self.load_repeating(False)
+        self.assertEqual(len(musicnote.chain), 24)
+        self.assertNotIn("Repeats", self.output())
+
+    def test_with_repeats_the_phrase_is_built_once_and_the_player_is_told_which_links_differ(self):
+        self.load_repeating(True)
+        text = self.output()
+        self.assertEqual(len(musicnote.chain), 16)
+        self.assertIn("Delay blocks needed: 16", text)
+        self.assertIn("Repeats: 8 delays saved (24 -> 16)", text)
+        for line in ("delay 1 -> 2 and 7", "delay 4 -> 5 and 7", "delay 6 -> nothing", "delay 16 -> nothing"):
+            self.assertIn(line, text)
+        self.assertNotIn("delay 2 ->", text)
+
+    def test_ticking_repeats_plans_the_loaded_song_again_and_unticking_brings_it_back(self):
+        self.load_repeating(False)
+        musicnote.repeat_btn.invoke()
+        self.assertEqual(len(musicnote.chain), 16)
+        musicnote.repeat_btn.invoke()
+        self.assertEqual(len(musicnote.chain), 24)
+
+    def test_repeats_cannot_be_ticked_during_a_run(self):
+        self.load_repeating(False)
+        musicnote.is_running = True
+        musicnote.repeat_btn.invoke()
+        self.assertEqual((musicnote.repeat_var.get(), len(musicnote.chain)), (False, 24))
+        self.assertIn("Can't", self.output())
+
+    def test_repeats_are_saved_with_the_other_settings(self):
+        self.assertIn("repeat", musicnote._saved_vars())
+
+    def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
+        self.load_repeating(True)
+        self.fix(4)
+        cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
+        self.assertEqual(self.clicks(), [cells[3], UNBIND, cells[2], cells[3], cells[3], cells[4], cells[3], cells[6],
+                                         cells[3], (20, 500)])
+
+    def test_fix_of_the_end_of_the_main_line_connects_nothing_after_it(self):
+        self.load_repeating(True)
+        self.fix(6)
+        cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
+        self.assertEqual(self.clicks(), [cells[5], UNBIND, cells[4], cells[5], cells[5], (10, 500)])
 
     def test_fix_on_a_song_not_built_here_asks_first(self):
         musicnote.fix_delay_var.set("2")

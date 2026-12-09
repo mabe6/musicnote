@@ -16,7 +16,9 @@ NOTE_MAX = 57
 DELAY_MIN_CS = 5      # 0,05 s — limit gry
 DELAY_MAX_CS = 1000   # 10 s — limit gry
 
-Cell = namedtuple("Cell", "value_cs tick")  # tick None = pusty delay wstawiony przy przerwie > 10 s
+# tick None = pusty delay (przerwa > 10 s albo przerwa na powtórzony fragment);
+# to = numery delayów, które ten delay odpala; None = tylko następny w siatce (zwykły łańcuch)
+Cell = namedtuple("Cell", "value_cs tick to", defaults=(None,))
 Batch = namedtuple("Batch", "note slot cells connections_before")
 
 
@@ -57,6 +59,87 @@ def plan_chain(notes_by_tick, tempo, tempo_changes):
     return cells
 
 
+REPEAT_MIN = 10   # komórek w powtórzonym fragmencie: krótszy oszczędza mniej, niż kosztują jego dodatkowe łącza
+
+
+def find_repeats(tokens, min_len):
+    """[(długość, [starty])]: odcinki min_len+ równych tokenów, które występują 2+ razy bez nakładania.
+
+    Najdłuższe pierwsze, token należy do jednego odcinka. Start 0 pomijamy: nic nie odpaliłoby go z łańcucha.
+    """
+    n, ids = len(tokens), {}
+    seq = [ids.setdefault(t, len(ids)) + 1 for t in tokens]
+    mod, base = (1 << 61) - 1, 1_000_003
+    prefix, power = [0], [1]
+    for s in seq:
+        prefix.append((prefix[-1] * base + s) % mod)
+        power.append(power[-1] * base % mod)
+    used, found = [False] * n, []
+    for length in range(n // 2, min_len - 1, -1):
+        by_hash = {}
+        for start in range(1, n - length + 1):
+            by_hash.setdefault((prefix[start + length] - prefix[start] * power[length]) % mod, []).append(start)
+        for candidates in by_hash.values():
+            exact = {}
+            for start in candidates if len(candidates) > 1 else ():
+                exact.setdefault(tuple(seq[start:start + length]), []).append(start)  # hash collisions
+            for starts in exact.values():
+                picked, end = [], 0
+                for start in starts:
+                    if start >= end and not any(used[start:start + length]):
+                        picked.append(start)
+                        end = start + length
+                if len(picked) > 1:
+                    for start in picked:
+                        used[start:start + length] = [True] * length
+                    found.append((length, picked))
+    return sorted(found, key=lambda stretch: stretch[1][0])
+
+
+def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
+    """Powtórzony fragment budujemy raz, a łańcuch odpala go z każdego miejsca, w którym gra.
+
+    Każde wystąpienie zastępuje jeden delay przerwy (wartość = czas fragmentu, kilka, gdy > 10 s), a delay tuż przed nim
+    odpala dodatkowo pierwszy delay fragmentu. Fragmenty stoją na końcu siatki i nie łączą się z niczym dalej.
+    Czasy komórek zostają te same, więc każda nuta gra w tej samej sekundzie co w prostym łańcuchu.
+    """
+    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
+    stretches = [(length, starts) for length, starts in find_repeats(tokens, min_len)
+                 if len(starts) * math.ceil(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]) / DELAY_MAX_CS)
+                 < (len(starts) - 1) * length]  # the pause delays must cost less than the cells they replace
+    if not stretches:
+        return chain
+    which = {start: k for k, (_, starts) in enumerate(stretches) for start in starts}
+    main, starters, i = [], {}, 0
+    while i < len(chain):
+        k = which.get(i)
+        if k is None:
+            main.append(chain[i])
+            i += 1
+            continue
+        length = stretches[k][0]
+        starters.setdefault(len(main) - 1, []).append(k)
+        total = sum(c.value_cs for c in chain[i:i + length])
+        parts = math.ceil(total / DELAY_MAX_CS)
+        main += [Cell(total * (p + 1) // parts - total * p // parts, None) for p in range(parts)]
+        i += length
+    fragments, first = [], []
+    for length, starts in stretches:
+        first.append(len(main) + len(fragments))
+        fragments += chain[starts[0]:starts[0] + length]
+        fragments[-1] = fragments[-1]._replace(to=())
+    for cell, ks in starters.items():
+        main[cell] = main[cell]._replace(to=(cell + 1, *(first[k] for k in ks)))
+    main[-1] = main[-1]._replace(to=())
+    return main + fragments
+
+
+def chain_edges(chain):
+    """[(z, do)]: połączenia delay → delay; komórka łączy się z następną, chyba że jej `to` mówi inaczej."""
+    return [(i, j) for i, cell in enumerate(chain)
+            for j in (cell.to if cell.to is not None else ((i + 1,) if i + 1 < len(chain) else ()))]
+
+
 def plan_batches(chain, notes_by_tick, first_cell=0):
     """Partie (nuta, pozycja): komórki do zaznaczenia z Ctrl przed jednym klikiem w nutę.
 
@@ -94,12 +177,21 @@ def tool6_groups(chain, first_cell=0):
 
 
 def cell_times(chain):
-    """Sekunda od startu w grze, w której gra każda komórka."""
-    times, total = [], 0
-    for cell in chain:
-        total += cell.value_cs
-        times.append(total / 100)
-    return times
+    """Sekunda od startu w grze, w której gra każda komórka (najwcześniejsza, gdy startuje z kilku miejsc)."""
+    times, out = [None] * len(chain), {}
+    for a, b in chain_edges(chain):
+        out.setdefault(a, []).append(b)
+    todo = [0] if chain else []
+    if chain:
+        times[0] = chain[0].value_cs
+    while todo:
+        i = todo.pop()
+        for j in out.get(i, ()):
+            t = times[i] + chain[j].value_cs
+            if times[j] is None or t < times[j]:
+                times[j] = t
+                todo.append(j)
+    return [None if t is None else t / 100 for t in times]
 
 
 def absolute_coordinate(pixel, origin, size):

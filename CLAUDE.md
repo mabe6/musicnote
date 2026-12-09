@@ -60,9 +60,8 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Czekanie po kliku w nutę = baza + a × delaye_w_partii + b × połączenia_w_budowie.
 - Czasy delayów: zaokrąglać czas od początku piosenki (delay_i = zaokr(T_i) − zaokr(T_i−1)),
   przerwy > 10 s dzielić na dodatkowy delay, ticki < 0,05 s: 0,05 i odjąć od następnych.
-- Powtórzenia (ostatni etap, po testach w grze): fragment budowany raz, odpalany z łańcucha-licznika;
-  delay licznika podłączony do fragmentu ma 0,05 s; start przez pierwszy delay w trybie legacy
-  (zamienia przytrzymany przycisk w puls). Powtarzany fragment dłuższy niż impuls z zapasem.
+- Powtórzenia: pole "Repeats" (domyślnie wyłączone), patrz sekcja niżej. Pomysł z łańcuchem-licznikiem odpadł:
+  podprogram odpalany z łańcucha nie potrzebuje licznika ani pętli.
 
 ## Zasady
 - Najpierw test, który zawodzi z właściwego powodu, potem poprawka.
@@ -147,7 +146,7 @@ się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak po
   Knob/PaintPace i bez rund napraw. Narzędzie 3: paleta heksagonalna ~100 kolorów + "More" (pola RGB), położenie lewy bok okna;
   jego pozycje liczyć z okna jak GUI narzędzi 4 i 6 (pomiar na kilku rozmiarach), nie łapać ręcznie.
 - Wyłączanie "Show visuals" na czas budowy, jeśli skraca lag (najpierw zmierzyć).
-Zostały: 7 (powtórzenia) i 8 (opcje).
+Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 ## Kolorowanie delayów ("Paint Delays", 2026-12-09)
 - Trzecie zadanie obok Make Song / Set Delays: narzędzie 3 w ręku, przycisk, F6. Dla każdej klasy prędkości: klik w
   komórkę palety, potem klik w każdy delay tej klasy (klik z narzędziem 3 maluje blok; sprawdzone w grze na delayu 3).
@@ -169,6 +168,28 @@ Zostały: 7 (powtórzenia) i 8 (opcje).
   w zaznaczony kolor ani podwójne go nie otwiera). Makro tego nie widzi; przy wyborze zadania pisze w logu, że ma być
   paleta sześciokątów, a przy kole kliknąć "Less". "Less" i "More" leżą w tym samym miejscu panelu.
 - Nie sprawdzone: inny DPI i rozmiary okna poza zmierzonymi (wzór sprawdzony na 17), kolor po wznowieniu w środku biegu.
+## Powtórzenia ("Repeats", 2026-12-09)
+- Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
+  Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej); każde jego wystąpienie
+  w piosence zastępuje jeden delay przerwy (wartość = czas fragmentu, kilka delayów w linii, gdy > 10 s), a delay TUŻ PRZED
+  wystąpieniem odpala dodatkowo pierwszy delay fragmentu. Czasy komórek się nie zmieniają: każda nuta gra w tej samej
+  sekundzie co w prostym łańcuchu (test_timing.FoldRepeatsTest). Opiera się na faktach z "Fakty o grze": kilka wejść = LUB,
+  delay → delay w dowolną stronę, jeden delay odpala wiele.
+- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
+  skrót kroczący), timing.fold_repeats, Cell.to (numery odpalanych delayów; None = następny w siatce, () = nic),
+  timing.chain_edges (jedyne źródło połączeń delay → delay; używa go Fix), cell_times idzie po połączeniach.
+  Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Składa się tylko, gdy przerwy kosztują
+  mniej delayów niż zastępowane komórki.
+- GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
+  Po wczytaniu raport wypisuje "delay N -> a and b" dla każdej komórki, której łącza różnią się od prostej linii
+  (tabela też). Użytkownik stawia łańcuch jak zawsze po kolei, a potem uruchamia Fix na wypisanych delayach (Fix łączy
+  dokładnie krawędzie planu, więc usuwa też błędne łącze przez przerwę w linii) albo łączy je ręcznie.
+- Wynik na piosence użytkownika (773 delaye): 3 fragmenty (19, 24 i 26 komórek, każdy 2 razy) = 710 delayów, 1757 klików
+  zamiast 1946 (~21 s z 223 s). Mała oszczędność: opcja ma sens dla piosenek z dużą liczbą powtórzeń.
+- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
+  słuch na krótkiej piosence z powtórzeniem); Fix na delayu z dodatkowym łączem. Zmiana pola Cell zmienia id planu, więc
+  zapisany postęp sprzed tej wersji przepada (numer "from delay" wpisać ręcznie).
+
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.
 1. timing.py (bez windll/keyboard): plan partii z NBS, czasy delayów (zaokrąglanie od początku, limity),

@@ -177,6 +177,81 @@ class CellTimesTest(unittest.TestCase):
         self.assertEqual(timing.cell_times([timing.Cell(50, 0), timing.Cell(100, 1)]), [0.5, 1.5])
 
 
+P = [33, 34, 35, 36, 37]   # a phrase of 5 ticks
+Q = [40, 41, 42, 43, 44]
+
+
+def song(*parts, tempo=10.0):
+    """One note per tick from the given key lists; plan_chain gives every tick 10 cs at 10 t/s."""
+    keys = [key for part in parts for key in part]
+    notes = {tick: [key] for tick, key in enumerate(keys)}
+    return notes, timing.plan_chain(notes, tempo, {})
+
+
+class FoldRepeatsTest(unittest.TestCase):
+    def test_a_song_without_repeats_stays_a_straight_chain(self):
+        notes, chain = song([50], P, Q)
+        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
+        self.assertEqual(timing.chain_edges(chain), [(i, i + 1) for i in range(len(chain) - 1)])
+
+    def test_a_repeated_phrase_is_built_once_and_started_from_both_places(self):
+        notes, chain = song([50], P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        # main line: start, pause for the phrase, Q, pause for the phrase, last note; then the phrase itself
+        self.assertEqual([(c.value_cs, c.tick) for c in folded],
+                         [(10, 0), (50, None)] + [(10, t) for t in range(6, 11)] + [(50, None), (10, 16)]
+                         + [(10, t) for t in range(1, 6)])
+        self.assertEqual(timing.chain_edges(folded),
+                         [(0, 1), (0, 9)] + [(i, i + 1) for i in range(1, 6)] + [(6, 7), (6, 9), (7, 8)]
+                         + [(i, i + 1) for i in range(9, 13)])
+
+    def test_the_folded_song_plays_every_note_at_the_same_second_as_the_straight_one(self):
+        notes, chain = song([50], P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        flat = dict(zip((c.tick for c in chain), timing.cell_times(chain)))
+        for cell, seconds in zip(folded, timing.cell_times(folded)):
+            if cell.tick is not None:
+                self.assertAlmostEqual(seconds, flat[cell.tick])   # the phrase: its first play
+        self.assertAlmostEqual(timing.cell_times(folded)[8], flat[16])  # the last note, after both pauses
+
+    def test_the_notes_of_the_second_play_are_not_connected_again(self):
+        notes, chain = song([50], P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        built = sorted(t for b in timing.plan_batches(folded, notes) for c in b.cells for t in [folded[c].tick])
+        self.assertEqual(built, sorted(set(built)))
+        self.assertFalse(set(range(11, 16)) & set(built))
+
+    def test_back_to_back_repeats_start_the_phrase_from_each_pause(self):
+        notes, chain = song([50], P, P, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        self.assertEqual([(c.value_cs, c.tick) for c in folded[:5]], [(10, 0), (50, None), (50, None), (50, None), (10, 16)])
+        self.assertEqual(timing.chain_edges(folded)[:8], [(0, 1), (0, 5), (1, 2), (1, 5), (2, 3), (2, 5), (3, 4), (5, 6)])
+
+    def test_a_phrase_at_the_very_start_has_nothing_to_start_it_and_stays(self):
+        notes, chain = song(P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        self.assertEqual(len(folded), len(chain))
+
+    def test_a_pause_over_10_s_is_split_into_delays_chained_in_line(self):
+        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # 15 cells of 1 s = 15 s
+        folded = timing.fold_repeats(chain, notes, 5)
+        self.assertEqual([c.value_cs for c in folded[1:3]], [750, 750])
+        self.assertEqual(timing.chain_edges(folded)[:4], [(0, 1), (0, folded.index(timing.Cell(100, 1, None))), (1, 2), (2, 3)])
+
+    def test_a_phrase_whose_pauses_would_take_as_many_delays_as_it_saves_stays(self):
+        notes, chain = song([50], P * 2, Q, P * 2, [51], tempo=0.1)   # every cell is 10 s: 10 pause delays each
+        self.assertEqual(len(timing.fold_repeats(chain, notes, 5)), len(chain))
+
+    def test_phrases_shorter_than_the_minimum_stay_as_they_are(self):
+        notes, chain = song([50], P, Q, P, [51])
+        self.assertEqual(len(timing.fold_repeats(chain, notes, 6)), len(chain))
+
+    def test_the_end_of_the_main_line_and_of_the_phrase_link_to_nothing(self):
+        notes, chain = song([50], P, Q, P, [51])
+        folded = timing.fold_repeats(chain, notes, 5)
+        self.assertEqual((folded[8].to, folded[13].to), ((), ()))
+
+
 class AbsoluteCoordinateTest(unittest.TestCase):
     def test_windows_maps_it_back_to_exactly_the_same_pixel(self):
         # SendInput turns an absolute value back into a pixel as value * size // 65536

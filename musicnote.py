@@ -340,6 +340,9 @@ def load_song(file_path):
             else:
                 skipped += 1
         new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes)
+        straight = len(new_chain)
+        if repeat_var.get():
+            new_chain = timing.fold_repeats(new_chain, keys_by_tick)
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
         output_text.see(tk.END)
@@ -357,8 +360,14 @@ def load_song(file_path):
     output_text.delete(1.0, tk.END)
     output_text.insert(tk.END, f"Loaded: {song_name}  |  tempo {tempo:g} t/s, {len(tempo_changes)} tempo change(s)\n")
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
-                               f"{f' ({fillers} empty, for gaps over 10 s)' if fillers else ''}"
+                               f"{f' ({fillers} empty, for gaps over 10 s or repeats)' if fillers else ''}"
                                f"  |  connections: {sum(len(k) for k in notes_by_tick.values())}\n")
+    if len(chain) < straight:
+        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
+                                   "The chain is not one straight line: connect these by hand or run Fix on each:\n")
+        for i, cell in enumerate(chain):
+            if cell.to is not None:
+                output_text.insert(tk.END, f"  delay {i + 1} -> {' and '.join(str(j + 1) for j in cell.to) or 'nothing'}\n")
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
     if skipped:
         output_text.insert(tk.END, f"Skipped {skipped} note(s) outside F#0..F#24\n")
@@ -381,7 +390,8 @@ def show_table():
     for i, cell in enumerate(chain):
         names = ", ".join(timing.note_name(k) for k in notes_by_tick.get(cell.tick, []))
         tick = "-" if cell.tick is None else str(cell.tick)
-        lines.append(f"{i + 1:5d} | {tick:>4} | {cell.value_cs / 100:8.2f} | {names or '<empty>'}")
+        link = "" if cell.to is None else f"  -> {', '.join(str(j + 1) for j in cell.to) or 'nothing'}"
+        lines.append(f"{i + 1:5d} | {tick:>4} | {cell.value_cs / 100:8.2f} | {names or '<empty>'}{link}")
     output_text.insert(tk.END, "\n".join(lines) + "\n")
     output_text.see(tk.END)
 
@@ -687,7 +697,7 @@ def _saved_vars():
     return {"fps": expected_fps_var, "base_ms": wait_base_var,
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
-            "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var,
+            "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
 
 def schedule_save(*_):
@@ -1114,10 +1124,7 @@ def fix_delay_thread(settings, number):
     here = tick_positions[cell]
     hits = [b for b in batches if cell in b.cells]
     pairs = [(here, tool_gui_points()[0])]
-    if cell > 0:
-        pairs.append((tick_positions[cell - 1], here))
-    if cell < len(chain) - 1:
-        pairs.append((here, tick_positions[cell + 1]))
+    pairs += [(tick_positions[a], tick_positions[b]) for a, b in timing.chain_edges(chain) if cell in (a, b)]
     pairs += [(here, note_positions[b.note][b.slot]) for b in hits]
     names = ", ".join(b.note for b in hits) or "none"
     wait_s = timing.wait_after_note(
@@ -1376,6 +1383,7 @@ show_grid_btn.pack(side="left", padx=8)
 # Options
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
+repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
 advanced_var = tk.BooleanVar(value=False)
@@ -1389,9 +1397,18 @@ def show_advanced():
     else:
         advanced_frame.pack_forget()
 
+def repeat_changed():
+    """The option changes the chain, so the loaded song is planned again."""
+    if _warn_if_run_active("change Repeats"):
+        repeat_var.set(not repeat_var.get())
+    elif saved["song_path"]:
+        load_song(saved["song_path"])
+
 options_row = _row()
 _spin(options_row, "FPS", expected_fps_var, 240, 5, from_=5, width=5)
 tk.Checkbutton(options_row, text="Open tool", variable=open_tool_var).pack(side="left", padx=(12, 0))
+repeat_btn = tk.Checkbutton(options_row, text="Repeats", variable=repeat_var, command=repeat_changed)
+repeat_btn.pack(side="left", padx=(8, 0))
 tk.Checkbutton(options_row, text="Always on top", variable=always_on_top_var,
                command=set_always_on_top).pack(side="left", padx=(8, 0))
 tk.Checkbutton(options_row, text="Save log file", variable=log_enabled_var).pack(side="left", padx=(8, 0))
