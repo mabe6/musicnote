@@ -84,11 +84,16 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 ## Stan (2026-12-08)
 Pliki: musicnote.py (GUI i wejście), timing.py, guards.py, checkpoint.py, overlay.py (okna nad grą bez fokusu i klików) + test_*.py.
 Test w grze (2026-12-08): łączenie delayów z nutami bez błędów, Alt+Tab zatrzymuje poprawnie.
-Test w grze (2026-12-09, świat bez połączeń do nut): Make Song od delaya 1 przeszedł 22/22 kroków w 225 s, linie idą od nut
-do delayów (linie widać zawsze: "Show visuals" zaznaczone nie znaczy, że budowa istnieje). Set Delays: z wyliczonego pola
-"Delay time" ustawione grupy 1-2 (265 delayów), odczyt w grze: delay 1 = 0,06, delay 2 = 0,22; reszta (508) nie zrobiona,
-bo bieg przerywały okno Claude (nakładka na prawej części siatki kradnie klik i fokus), ruch myszy i F7 od użytkownika.
-Podczas testu w grze nie ruszać myszy ani klawiatury; makro słusznie staje przy ruchu kursora, utracie fokusu i F7.
+Test w grze (2026-12-09, świat bez połączeń do nut, użytkownik nie ruszał myszy): Make Song od delaya 1: 22/22 kroków
+w 223 s, linie idą od nut do delayów (linie widać zawsze: "Show visuals" zaznaczone nie znaczy, że budowa istnieje).
+Set Delays od delaya 1: 14 grup, 773 delayów w ~99 s, pole "Delay time" z wyliczonej pozycji; odczyt w grze 14 próbek z
+12 z 14 grup zgadza się z planem (0,06 0,22 0,23 0,27 0,78 0,11 0,28 0,12 0,45 0,16 0,17 0,44); grup 0,50 i 0,33 nie czytano.
+Nie sprawdzone: dźwięk piosenki, Fix, czy łańcuch delayów nie dostał dodatkowych połączeń (po wcześniejszych nieudanych biegach
+użytkownik zresetował świat; przyczyna nieznana, prawdopodobnie zły klawisz narzędzia po moich próbach).
+Narzędzie w ręku: klawisz narzędzia PRZEŁĄCZA ("6" przy włączonym 6 je wyłącza). Set Delays zakłada narzędzie 6 w ręku na starcie
+(w każdej grupie naciska 6 dwa razy: odznacza i włącza), Make Song narzędzie 4 bez zaznaczenia. Złe narzędzie = klik w próżnię
+albo (4 przy Set Delays) łączenie delayów. Przed biegiem w grze sprawdzić ramkę slotu na pasku; tylko oko, makro nic nie czyta.
+Okno Claude i jego panel "using your computer" zasłaniają prawą część siatki i kradną klik i fokus: na czas biegu zminimalizować.
 Make Song / Set Delays tylko WYBIERAJĄ zadanie (przycisk wciśnięty, "press F6 when ready"); F6 start / pauza,
 F7 stop albo anuluj wybór, F5 łapie punkt, F8 kropki i nazwane punkty; status nad grą.
 Użytkownik: poprawianie punktów ma być widoczne (✕ przy każdej nucie). Niepotrzebne przyciski
