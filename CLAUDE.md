@@ -159,6 +159,10 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   kliknięciem w obrazek palety (timing.PALETTE_COLOURS, kolory komórek odczytane ze zrzutu); tabela zapisuje się w
   settings["paint_colours"], uszkodzona wraca do domyślnej bez utraty punktów; zmiana tabeli zmienia id planu (malowanie
   znów do zrobienia). Postęp i wznawianie jak Set Delays (po kolorze), zawsze od delaya 1.
+  Pod tabelą lista "Speeds in this song" (timing.colour_speeds): każda prędkość wczytanej piosenki ze swoim kolorem
+  (próbka koloru, czas, liczba delayów), przewijana, odświeża się przy zmianie tabeli i nowej piosence (prośba użytkownika
+  2026-12-09: podobne prędkości mogą trafić na granicę i dostać różne kolory; przy narzucie 3 ms 0,11 s staje się 0,10 s
+  i leci na czerwono zamiast pomarańczowego: granicę 0,10 w oknie można przesunąć na 0,09 albo 0,12).
 - Panel palety (pomiar w grze na 17 rozmiarach okna, 139 z 139 komórek trafionych; współrzędne w kliencie okna gry):
   kwadrat przy lewej krawędzi, bok = max(266, min(0,2·W + 16,2, 0,4·H − 7)), środek pionowy = 0,6·H − 57,5.
   Siatka sześciokątna 13 rzędów po 7…13…7 komórek, wyśrodkowana poziomo, odstęp poziomy 27,4 / 397 boku, pionowy
@@ -240,14 +244,26 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   (zmiana klatki w ROI każdej nuty, rozdzielczość ~27 ms), każde zagranie dopasowane do planu per wysokość dźwięku; narzut
   (czas widziany minus plan) rośnie o ~0,003 s na delay w linii (2 s po 773 delayach) i po każdym z 6 wystąpień opada
   o 0,03-0,06 s, dokładnie tyle, ile przewiduje model "3 ms na skok" (n-1 skoków mniej), a nie model prostego łańcucha.
-  Poprawka: timing.pause_values(czas, n komórek, hop_ms) = czas + (n - delaye przerwy) x hop_ms (zaokrąglone do 0,01 s,
-  jeszcze jeden delay, gdy dodatek przekroczy 10 s); fold_repeats(..., hop_ms). Pole "Extra per delay it replaces (ms)"
-  w Advanced ("Repeats: pause of a repeated part", domyślnie 3,0, zapisywane, zmiana planuje piosenkę od nowa; 0 = jak
-  przedtem). 3 ms to pomiar na jednym komputerze: stała do dostrojenia na słuch, nie prawo gry.
-  Na piosence użytkownika przerwy to 3,27 / 4,08 / 4,07 s (były 3,22 / 4,00 / 4,00), po dwa razy; Set Delays od delaya 152
-  w grze i odczyt wszystkich 6 + delaya 1 i 151 klikiem makra: zgodne z planem. Nie naprawione (nie prosił): ten sam narzut
-  zostaje w prostym łańcuchu (piosenka kończy się o ~2 s za późno względem planu); kompensacja per delay w plan_chain
-  byłaby możliwa tą samą wartością, ale tempo 18 daje tick co 5,56 cs, a minimum delaya to 5 cs.
+  Poprawka 1: timing.pause_values(czas, n komórek, hop_ms) = czas + (n - delaye przerwy) x hop_ms (zaokrąglone do 0,01 s,
+  jeszcze jeden delay, gdy dodatek przekroczy 10 s). Nagranie po niej (ten sam pomiar): czas widziany idzie za planem
+  prostego łańcucha z dokładnością do ±0,02 s przy wszystkich 6 powtórzeniach, skoku nie ma.
+  Poprawka 2 (użytkownik: "jest lepiej, ale super by było idealnie"): ten sam narzut zostawał w całym łańcuchu (piosenka
+  kończyła się o 2,3 s za późno, tempo ~1,8 % wolniejsze). timing.plan_chain(..., hop_ms) odejmuje od zaokrąglanego czasu
+  liczbę delayów x hop_ms (każda część przerwy > 10 s to osobny delay; minimum 5 cs zostaje). Odejmowanie przesuwa
+  zaokrąglenia, więc ten sam fragment ma w dwóch miejscach wartości różne o 1 cs i find_repeats gubił fragmenty (721
+  komórek zamiast 710): fold_repeats(..., same_as=plan bez narzutu) szuka powtórzeń po planie bez narzutu, a wartości
+  bierze ze skompensowanego (przerwa = własne komórki wystąpienia + (n - delaye przerwy) x hop_ms). Struktura (komórki,
+  nuty, linki) piosenki użytkownika jest taka sama jak bez narzutu, więc po zmianie wystarczy Set Delays od delaya 1
+  (zmienia się 201 z 710 wartości; przerwy wychodzą 3,22 / 4,00 / 4,00 jak bez narzutu, bo skrócenie komórek fragmentu
+  i dodatek się znoszą).
+  Pole "Game adds to every delay (ms)" w Advanced ("Song timing", domyślnie 3,0, zapisywane pod "hop_ms", zmiana planuje
+  piosenkę od nowa, nie w trakcie biegu; 0 = bez kompensacji, jak przedtem). 3 ms to pomiar na jednym komputerze:
+  stała do dostrojenia, nie prawo gry. Nie dało się rozstrzygnąć, czy narzut zależy od wartości delaya (modele "stały",
+  "do 1/60 s" i "proporcjonalny" dają ten sam błąd 0,077 s; regresja per wartość jest współliniowa).
+  Wynik w grze 2026-12-09 (cała piosenka, Set Delays od 1, nagranie 175 s): czas widziany minus plan to 0,00 s na początku
+  i -0,02 do -0,09 s na końcu (było do +2,3 s), bez skoków przy powtórzeniach; mały ujemny dryf (~-0,1 ms na delay)
+  znaczy, że ~2,9 ms byłoby dokładniejsze. Rozdzielczość pomiaru ~0,03 s: słuch ocenia użytkownik. Przy tempie, w którym
+  tick jest krótszy niż 5 cs + narzut, minimum delaya i tak spóźni piosenkę (tego nie da się nadrobić).
 - NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).

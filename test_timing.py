@@ -51,6 +51,33 @@ class PlanChainTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             timing.plan_chain({0: [40]}, 0.0, {})
 
+    def test_the_overhead_the_game_adds_to_every_delay_is_taken_off_each_delay(self):
+        # measured in game: ~3 ms more than the value for every delay the signal passes, so the song ran ~2 s late
+        # at its end; 10 t/s with 1 cs of overhead: 9 cs + 1 cs = 10 cs a tick
+        chain = timing.plan_chain({t: [40] for t in range(5)}, 10.0, {}, hop_ms=10)
+        self.assertEqual(values(chain), [9] * 5)
+
+    def test_with_the_overhead_every_note_plays_within_half_a_cs_of_the_song_time(self):
+        for tempo, step in ((7.0, 2), (18.0, 1)):
+            notes = {t: [40] for t in range(0, 300, step)}
+            game = 0.0
+            for cell in timing.plan_chain(notes, tempo, {}, hop_ms=3):
+                game += cell.value_cs + 0.3
+                self.assertLessEqual(abs(game - timing.song_time(cell.tick + 1, tempo, {}) * 100), 0.5 + 1e-9)
+
+    def test_every_delay_of_a_long_gap_pays_its_own_overhead(self):
+        chain = timing.plan_chain({0: [40], 15: [40]}, 1.0, {}, hop_ms=10)   # 3 delays: 100 + 750 + 750 cs
+        self.assertEqual(values(chain), [99, 749, 749])
+        self.assertEqual(sum(values(chain)) + 3, 1600)
+
+    def test_a_tick_the_game_cannot_play_that_fast_still_gets_the_minimum(self):
+        chain = timing.plan_chain({t: [40] for t in range(20)}, 20.0, {}, hop_ms=10)   # 5 cs a tick, 4 cs left
+        self.assertEqual(set(values(chain)), {timing.DELAY_MIN_CS})
+
+    def test_without_the_overhead_nothing_changes(self):
+        notes = {t: [40] for t in range(40)}
+        self.assertEqual(timing.plan_chain(notes, 18.0, {}, hop_ms=0), timing.plan_chain(notes, 18.0, {}))
+
 
 class PlanBatchesTest(unittest.TestCase):
     def test_one_batch_per_note_and_slot_biggest_note_first(self):
@@ -136,6 +163,10 @@ class PaintColoursTest(unittest.TestCase):
 
     def test_a_delay_takes_the_first_row_whose_limit_it_does_not_pass(self):
         self.assertEqual([timing.colour_row(v, self.TABLE) for v in (5, 10, 11, 25, 26, 1000)], [0, 0, 1, 1, 2, 2])
+
+    def test_every_speed_of_the_song_is_listed_with_its_count_and_colour_row_slowest_last(self):
+        chain = [timing.Cell(v, None) for v in (50, 8, 30, 50, 8)]
+        self.assertEqual(timing.colour_speeds(chain, self.TABLE), [(8, 2, 0), (30, 1, 2), (50, 2, 2)])
 
     def test_groups_are_in_table_order_and_hold_every_cell_once(self):
         chain = [timing.Cell(v, None) for v in (50, 8, 30, 50, 8)]
@@ -241,6 +272,19 @@ class FoldRepeatsTest(unittest.TestCase):
         for cell, t in zip(folded, self.hop_times(folded, 1)):
             if cell.tick is not None:
                 self.assertEqual(t, flat[cell.tick])   # every note plays at the straight chain's second, overhead included
+
+    def test_a_phrase_is_found_by_its_plan_without_the_overhead_whose_rounding_differs_in_each_place(self):
+        # 12 t/s: a tick is 8,33 cs, the phrase comes again 12 cells = exactly 100 cs later, but taking 0,3 cs off each
+        # delay shifts the rounding by 3,6 cs there: the values of the two places no longer match
+        notes, plain = song([50], P, Q, Q[:2], P, [51], tempo=12.0)   # the phrase at cells 1-5 and 13-17
+        compensated = timing.plan_chain(notes, 12.0, {}, hop_ms=3)
+        values = [c.value_cs for c in compensated]
+        self.assertNotEqual(values[1:6], values[13:18])
+        self.assertEqual(len(timing.fold_repeats(compensated, notes, 5, hop_ms=3)), len(compensated))   # not found
+        folded = timing.fold_repeats(compensated, notes, 5, hop_ms=3, same_as=plain)
+        self.assertEqual(len(folded), len(compensated) - 3)   # 10 cells become 2 pauses and 5 cells at the end
+        self.assertEqual([c.value_cs for c in folded if c.tick is None],   # each pause: its own cells + 4 x 0,3 cs
+                         [sum(values[1:6]) + 1, sum(values[13:18]) + 1])
 
     def test_the_overhead_is_rounded_to_the_game_step_and_is_zero_without_it(self):
         notes, chain = song([50], P, Q, P, [51])

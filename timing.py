@@ -38,20 +38,27 @@ def song_time(tick, tempo, tempo_changes):
     return total + (tick - cursor) / current
 
 
-def plan_chain(notes_by_tick, tempo, tempo_changes):
+def plan_chain(notes_by_tick, tempo, tempo_changes, hop_ms=0.0):
     """Komórki łańcucha w kolejności siatki. Zaokrągla czas od początku piosenki, nie każdy delay osobno.
 
     Delay ticka t kończy się w song_time(t + 1) (tak jak dotąd: pierwszy delay liczy też tick 0).
+    hop_ms: o tyle gra przedłuża każdy delay, przez który przechodzi sygnał (liczy się też ten delay), więc suma wartości
+    do końca ticka to song_time minus liczba delayów × hop_ms; bez tego piosenka kończy się o kilka sekund za późno.
     """
-    cells, prev = [], 0
+    cells, prev, hop = [], 0, hop_ms / 10
+
+    def end_of(tick, delays):  # cs in the chain's own time at which the delay of `tick` ends, after `delays` delays
+        return math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 - delays * hop + 0.5)
+
     for tick in sorted(t for t, keys in notes_by_tick.items() if keys):
-        target = math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 + 0.5)
-        gap = target - prev
+        gap = end_of(tick, len(cells) + 1) - prev
         if gap < DELAY_MIN_CS:
             cells.append(Cell(DELAY_MIN_CS, tick))  # nadwyżkę odrobią następne delaye
             prev += DELAY_MIN_CS
             continue
         parts = math.ceil(gap / DELAY_MAX_CS)
+        target = end_of(tick, len(cells) + parts)  # each part is a delay of its own
+        gap = target - prev
         for i in range(parts):
             value = gap * (i + 1) // parts - gap * i // parts
             cells.append(Cell(value, tick if i == parts - 1 else None))
@@ -110,15 +117,18 @@ def pause_values(total_cs, length, hop_ms=0.0):
         parts += 1
 
 
-def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN, hop_ms=0.0):
+def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN, hop_ms=0.0, same_as=None):
     """Powtórzony fragment budujemy raz, a łańcuch odpala go z każdego miejsca, w którym gra.
 
     Każde wystąpienie zastępuje jeden delay przerwy (wartość = czas fragmentu, kilka, gdy > 10 s), a delay tuż przed nim
     odpala dodatkowo pierwszy delay fragmentu. Fragmenty stoją na końcu siatki i nie łączą się z niczym dalej.
     Czasy komórek zostają te same (z hop_ms: także z narzutem gry na każdy delay, patrz pause_values), więc każda nuta
     gra w tej samej sekundzie co w prostym łańcuchu.
+    same_as: ten sam łańcuch zaplanowany bez narzutu (te same komórki); po nim szukamy powtórzeń, bo odejmowanie narzutu
+    przesuwa zaokrąglenia i w każdym miejscu fragment ma o 1 cs inne wartości. Wartości bierzemy z `chain`.
     """
-    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
+    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ())
+              for c in (same_as if same_as is not None and len(same_as) == len(chain) else chain)]
     stretches = [(length, starts) for length, starts in find_repeats(tokens, min_len)
                  if len(starts) * len(pause_values(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]), length, hop_ms))
                  < (len(starts) - 1) * length]  # the pause delays must cost less than the cells they replace
@@ -307,6 +317,14 @@ def palette_points(width, height, cells):
 def colour_row(value_cs, table):
     """Numer wiersza tabeli kolorów dla delaya o tej wartości: pierwszy, którego granicy delay nie przekracza."""
     return next(i for i, (limit, _, _) in enumerate(table) if limit is None or value_cs <= limit)
+
+
+def colour_speeds(chain, table=DEFAULT_COLOURS):
+    """[(wartość_cs, ile delayów, wiersz tabeli kolorów)] od najszybszego: jakie prędkości ma piosenka i co dostaną."""
+    counts = {}
+    for cell in chain:
+        counts[cell.value_cs] = counts.get(cell.value_cs, 0) + 1
+    return [(value, count, colour_row(value, table)) for value, count in sorted(counts.items())]
 
 
 def paint_groups(chain, table=DEFAULT_COLOURS):

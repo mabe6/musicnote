@@ -343,11 +343,12 @@ def load_song(file_path):
                 keys_by_tick.setdefault(n.tick, []).append(n.key)
             else:
                 skipped += 1
-        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes)
+        hop_ms = min(50.0, max(0.0, _number(hop_ms_var)))  # a typed 1e9 must not stretch the delays for ever
+        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, hop_ms)
         straight = len(new_chain)
-        hop_ms = min(50.0, max(0.0, _number(repeat_hop_ms_var)))  # a typed 1e9 must not stretch the pauses for ever
         if repeat_var.get():
-            new_chain = timing.fold_repeats(new_chain, keys_by_tick, hop_ms=hop_ms)
+            new_chain = timing.fold_repeats(new_chain, keys_by_tick, hop_ms=hop_ms,
+                                            same_as=timing.plan_chain(keys_by_tick, tempo, tempo_changes))
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
         output_text.see(tk.END)
@@ -385,6 +386,7 @@ def load_song(file_path):
     job_var.set("")  # F6 does nothing until a job button is clicked for this song
     saved["song_path"] = file_path
     refresh_next()
+    refresh_colour_window()  # the speeds listed there are the new song's
     save_all()
 
 def show_table():
@@ -634,6 +636,7 @@ def reset_paint_colours():
 colour_window = None
 colour_selected = 0
 colour_boxes, colour_limit_vars = [], []
+colour_speeds_text = None   # the list of the song's speeds under the table
 
 def select_paint_row(index):
     global colour_selected
@@ -652,10 +655,19 @@ def refresh_colour_window():
     for i, (limit, row, number) in enumerate(paint_table):
         colour_boxes[i].config(bg=timing.PALETTE_COLOURS[row][number], text="▶" if i == colour_selected else "")
         colour_limit_vars[i].set("" if limit is None else f"{limit / 100:.2f}")
+        colour_speeds_text.tag_config(f"c{i}", background=timing.PALETTE_COLOURS[row][number])
+    colour_speeds_text.config(state="normal")
+    colour_speeds_text.delete("1.0", "end")
+    for value, count, row in timing.colour_speeds(chain, paint_table):
+        colour_speeds_text.insert("end", "    ", f"c{row}")  # the swatch: the colour this speed gets
+        colour_speeds_text.insert("end", f"  {value / 100:.2f} s   {count} delay{'' if count == 1 else 's'}\n")
+    if not chain:
+        colour_speeds_text.insert("end", "Load a song to see its speeds here.")
+    colour_speeds_text.config(state="disabled")
 
 def open_colour_editor():
     """Window with the colour table (a time limit and a palette colour per row) and a picture of the palette."""
-    global colour_window
+    global colour_window, colour_speeds_text
     if colour_window is not None and colour_window.winfo_exists():
         colour_window.lift()
         return
@@ -695,6 +707,15 @@ def open_colour_editor():
             y = 22 + row * 20.6 * 0.95 + 0
             item = canvas.create_oval(x - 11, y - 9, x + 11, y + 9, fill=colour, outline="#444")
             canvas.tag_bind(item, "<Button-1>", lambda e, r=row, n=number: pick_palette_cell(r, n))
+    tk.Label(window, text="Speeds in this song and the colour each one gets (same colour = painted together):").pack(
+        anchor="w", padx=8, pady=(6, 0))
+    speeds_row = tk.Frame(window)
+    speeds_row.pack(fill="both", expand=True, padx=8, pady=(2, 0))
+    colour_speeds_text = tk.Text(speeds_row, width=40, height=14, state="disabled", cursor="arrow")
+    scroll = tk.Scrollbar(speeds_row, command=colour_speeds_text.yview)
+    colour_speeds_text.config(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    colour_speeds_text.pack(side="left", fill="both", expand=True)
     tk.Button(window, text="Default colours", command=reset_paint_colours).pack(pady=6)
     refresh_colour_window()
 
@@ -819,7 +840,7 @@ def _saved_vars():
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
-            "repeat_hop_ms": repeat_hop_ms_var, "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
+            "hop_ms": hop_ms_var, "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
 
 def schedule_save(*_):
     """A setting changed: save it shortly (as the painter, not only at the next run or close)."""
@@ -1518,7 +1539,7 @@ skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
 repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
-repeat_hop_ms_var = tk.DoubleVar(value=3.0)  # ms the game adds to every delay a signal passes (measured on one PC)
+hop_ms_var = tk.DoubleVar(value=3.0)  # ms the game adds to every delay a signal passes (measured on one PC)
 planned_hop_ms = 3.0                          # the value the loaded song was planned with
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
@@ -1556,12 +1577,12 @@ def repeat_changed():
     elif saved["song_path"]:
         load_song(saved["song_path"])
 
-def repeat_hop_changed(*_):
-    """The extra per delay changes the pauses of repeated parts, so the loaded song is planned again."""
-    if _number(repeat_hop_ms_var) == planned_hop_ms:
+def hop_changed(*_):
+    """The game's overhead per delay changes every delay value, so the loaded song is planned again."""
+    if _number(hop_ms_var) == planned_hop_ms:
         return
-    if _warn_if_run_active("change the repeat pause correction"):
-        repeat_hop_ms_var.set(planned_hop_ms)
+    if _warn_if_run_active("change the delay timing"):
+        hop_ms_var.set(planned_hop_ms)
     elif saved["song_path"]:
         load_song(saved["song_path"])
 
@@ -1646,17 +1667,17 @@ tool_box = tk.LabelFrame(advanced_frame, text="Set Delays (tool 6)")
 tool_box.pack(fill="x", padx=4, pady=2)
 _spin(tool_box, "Wait for the tool window (ms)", delay_tool_wait_var, 10000, 100)
 _spin(tool_box, "Wait before the time field (ms)", value_field_wait_var, 10000, 10)
-repeat_box = tk.LabelFrame(advanced_frame, text="Repeats: pause of a repeated part")
-repeat_box.pack(fill="x", padx=4, pady=2)
-repeat_row = _row(repeat_box)
-tk.Label(repeat_row, text="Extra per delay it replaces (ms)").pack(side="left", padx=(8, 0))
-repeat_hop_spin = tk.Spinbox(repeat_row, from_=0, to=50, increment=0.5, width=6, textvariable=repeat_hop_ms_var,
-                             format="%.1f", command=repeat_hop_changed)
-repeat_hop_spin.pack(side="left", padx=4)
+timing_box = tk.LabelFrame(advanced_frame, text="Song timing")
+timing_box.pack(fill="x", padx=4, pady=2)
+timing_row = _row(timing_box)
+tk.Label(timing_row, text="Game adds to every delay (ms)").pack(side="left", padx=(8, 0))
+hop_spin = tk.Spinbox(timing_row, from_=0, to=50, increment=0.5, width=6, textvariable=hop_ms_var, format="%.1f",
+                      command=hop_changed)
+hop_spin.pack(side="left", padx=4)
 for event in ("<Return>", "<FocusOut>"):
-    repeat_hop_spin.bind(event, repeat_hop_changed)
-tk.Label(repeat_row, text="the game adds this to every delay; 0 = a repeat resumes the song too early", fg="gray40").pack(
-    side="left", padx=8)
+    hop_spin.bind(event, hop_changed)
+tk.Label(timing_row, text="taken off every delay so the song keeps its tempo; 0 = off (then it ends seconds late)",
+         fg="gray40").pack(side="left", padx=8)
 repair_box = tk.LabelFrame(advanced_frame, text="Repair")
 repair_box.pack(fill="x", padx=4, pady=2)
 fix_row = _row(repair_box)

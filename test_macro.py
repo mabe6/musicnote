@@ -117,7 +117,7 @@ class MacroTest(unittest.TestCase):
         musicnote.dirty_ack = None
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
-        musicnote.repeat_hop_ms_var.set(3.0)
+        musicnote.hop_ms_var.set(0.0)
         musicnote.paint_table[:] = [list(row) for row in timing.DEFAULT_COLOURS]
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
@@ -761,6 +761,35 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(musicnote.paint_table[3][0], 45)
         musicnote.colour_window.destroy()
 
+    def speeds(self):
+        return musicnote.colour_speeds_text.get("1.0", "end").strip().splitlines()
+
+    def test_the_colour_window_lists_every_speed_of_the_song_with_the_colour_it_gets(self):
+        musicnote.open_colour_editor()   # the song of setUp: two delays of 0.50 s and one of 1.00 s
+        self.addCleanup(musicnote.colour_window.destroy)
+        self.assertEqual([line.split() for line in self.speeds()], [["0.50", "s", "2", "delays"], ["1.00", "s", "1", "delay"]])
+        for line, value in ((1, 50), (2, 100)):
+            row = timing.colour_row(value, musicnote.paint_table)
+            self.assertIn(f"c{row}", musicnote.colour_speeds_text.tag_names(f"{line}.0"))   # the swatch in front of it
+            self.assertEqual(musicnote.colour_speeds_text.tag_cget(f"c{row}", "background"),
+                             timing.PALETTE_COLOURS[musicnote.paint_table[row][1]][musicnote.paint_table[row][2]])
+
+    def test_the_speed_list_follows_a_colour_change_and_a_new_song(self):
+        musicnote.open_colour_editor()
+        self.addCleanup(musicnote.colour_window.destroy)
+        row = timing.colour_row(50, musicnote.paint_table)
+        musicnote.select_paint_row(row)
+        musicnote.pick_palette_cell(2, 3)
+        self.assertEqual(musicnote.colour_speeds_text.tag_cget(f"c{row}", "background"), timing.PALETTE_COLOURS[2][3])
+        self.load_repeating(False)   # 24 delays of 0.50 s
+        self.assertEqual([line.split() for line in self.speeds()], [["0.50", "s", "24", "delays"]])
+
+    def test_the_colour_window_without_a_song_says_so(self):
+        musicnote.chain = []
+        musicnote.open_colour_editor()
+        self.addCleanup(musicnote.colour_window.destroy)
+        self.assertIn("Load a song", self.speeds()[0])
+
     def test_the_colour_window_belongs_to_the_macro_window_so_it_stays_above_it(self):
         musicnote.always_on_top_var.set(True)
         musicnote.set_always_on_top()  # a topmost macro window hides every ordinary window opened after it
@@ -937,32 +966,37 @@ class MacroTest(unittest.TestCase):
 
     def test_repeats_are_saved_with_the_other_settings(self):
         self.assertIn("repeat", musicnote._saved_vars())
-        self.assertIn("repeat_hop_ms", musicnote._saved_vars())
+        self.assertIn("hop_ms", musicnote._saved_vars())
 
     def pauses(self):
         return [c.value_cs for c in musicnote.chain if c.tick is None]
 
-    def test_the_pause_after_a_phrase_makes_up_for_the_delays_it_replaces(self):
-        self.load_repeating(True)   # 10-tick phrase of 50 cs a tick: the pause is 500 + 9 delays * 3 ms
-        self.assertEqual(self.pauses(), [503, 503])
+    def test_without_overhead_the_pause_is_the_time_of_the_phrase(self):
+        self.load_repeating(True)   # 10 ticks of 50 cs
+        self.assertEqual(self.pauses(), [500, 500])
+
+    def test_with_overhead_every_delay_is_shorter_and_the_pause_makes_up_for_the_delays_it_replaces(self):
+        musicnote.hop_ms_var.set(10.0)   # the game adds 1 cs to every delay: 49 instead of 50
+        self.load_repeating(True)
+        self.assertEqual({c.value_cs for c in musicnote.chain if c.tick is not None}, {49})
+        self.assertEqual(self.pauses(), [499, 499])   # 10 x 49 + 9 delays it replaces x 1
 
     def test_changing_the_overhead_plans_the_loaded_song_again(self):
         self.load_repeating(True)
-        musicnote.repeat_hop_ms_var.set(10.0)
-        musicnote.repeat_hop_changed()
-        self.assertEqual(self.pauses(), [509, 509])
-        musicnote.repeat_hop_ms_var.set(0.0)
-        musicnote.repeat_hop_changed()
+        musicnote.hop_ms_var.set(10.0)
+        musicnote.hop_changed()
+        self.assertEqual(self.pauses(), [499, 499])
+        musicnote.hop_ms_var.set(0.0)
+        musicnote.hop_changed()
         self.assertEqual(self.pauses(), [500, 500])
 
     def test_the_overhead_cannot_change_during_a_run(self):
         self.load_repeating(True)
         musicnote.is_running = True
-        musicnote.repeat_hop_ms_var.set(10.0)
-        musicnote.repeat_hop_changed()
-        self.assertEqual((musicnote.repeat_hop_ms_var.get(), self.pauses()), (3.0, [503, 503]))
+        musicnote.hop_ms_var.set(10.0)
+        musicnote.hop_changed()
+        self.assertEqual((musicnote.hop_ms_var.get(), self.pauses()), (0.0, [500, 500]))
         self.assertIn("Can't", self.output())
-
     def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
         self.load_repeating(True)
         self.fix(4)
