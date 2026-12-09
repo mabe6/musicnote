@@ -90,8 +90,11 @@ Set Delays od delaya 1: 14 grup, 773 delayów w ~99 s, pole "Delay time" z wylic
 12 z 14 grup zgadza się z planem (0,06 0,22 0,23 0,27 0,78 0,11 0,28 0,12 0,45 0,16 0,17 0,44); grup 0,50 i 0,33 nie czytano.
 Fix sprawdzony w grze (2026-12-09) na delayu 77 (3 nuty E10, w środku rzędu): po zaznaczeniu narzędziem 4 podświetla trzy nuty,
 linie do nich i sąsiadów 76 i 78; Fix na nienaruszonym delayu dał ten sam obraz; po celowym usunięciu jednego połączenia
-(delay 77 → trzecia E10) zostały dwie nuty, a Fix przywrócił trzy (12 klików, ~3 s). Po Fix pierwszy klik w delay bywa połknięty
-(lag po połączeniach): poczekać kilka sekund. Nie sprawdzone: Fix delaya 1 (start ręcznie), końca rzędu, kierunku połączeń
+(delay 77 → trzecia E10) zostały dwie nuty, a Fix przywrócił trzy (12 klików, ~3 s). Koniec rzędu: delay 720 (A15, E10), po
+usunięciu łącza 720 → 721 (początek następnego rzędu, linia przez cały rząd) Fix (10 klików) przywrócił je i obraz jak na starcie.
+Pierwszy klik po biegu makra jest połykany: gra nie wykrywa skoku myszy (makro robi skok + 1 px tam i z powrotem), a mój
+test klikał po skoku; trzeba kliknąć drugi raz albo dodać mały ruch przed klikiem. Nie sprawdzone: Fix delaya 1 (start ręcznie)
+i ostatniego delaya łańcucha, kierunku połączeń
 łańcucha (podświetlenie go nie pokazuje), dźwięk piosenki, czy łańcuch nie dostał dodatkowych połączeń (po wcześniejszych
 nieudanych biegach użytkownik zresetował świat; przyczyna nieznana, prawdopodobnie zły klawisz narzędzia po moich próbach).
 Narzędzie w ręku: klawisz narzędzia PRZEŁĄCZA ("6" przy włączonym 6 je wyłącza). Set Delays zakłada narzędzie 6 w ręku na starcie
@@ -111,7 +114,7 @@ narzędzia 6 i kroki (batche) Make Song są tylko wewnętrzne, postęp i wznawia
 Make Song from delay N łączy nuty tylko z delayami od N (wcześniejsze muszą być zbudowane).
 Fix (Advanced): numer delaya, F6: delay → Unbind block, poprzedni → delay, delay → następny, delay → każda jego nuta.
 Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana. Delay 1: przycisk startu trzeba podłączyć ręcznie.
-Fix sprawdzony w grze na delayu 77 (patrz wyżej); delay 1 i koniec rzędu jeszcze nie.
+Fix sprawdzony w grze na delayu 77 i na końcu rzędu 720 (patrz wyżej); delay 1 i ostatni delay łańcucha jeszcze nie.
 Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
 Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają
 się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak podwójny klik).
