@@ -233,6 +233,21 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Pułapka mojego sprawdzania: klik zwykłym narzędziem do sterowania komputerem w prawym dolnym rogu siatki (x > ~950, rzędy
   13-14) narzędziem 6 nie zaznacza (panel pusty), klik makra (skok, -1 px, +1 px, przytrzymanie) zaznacza wszędzie. Odczyt
   wartości robić klikiem makra (harness valprobe), nie ręcznym.
+- BŁĄD ze słuchu użytkownika (2026-12-09): po końcu powtórzonego fragmentu linia główna rusza za wcześnie. Przyczyna: każdy
+  delay, przez który przechodzi sygnał, trwa w grze o ok. 3 ms dłużej niż jego wartość; fragment z n komórek to n takich
+  skoków, a przerwa, która go zastępuje, tylko jeden (czasy "nominalne" w test_timing były równe, więc test tego nie łapał).
+  Pomiar (piosenka użytkownika, cała, FPS gry 113-143): zrzuty ekranu w ~37 klatkach/s, początki animacji glifów 23 nut
+  (zmiana klatki w ROI każdej nuty, rozdzielczość ~27 ms), każde zagranie dopasowane do planu per wysokość dźwięku; narzut
+  (czas widziany minus plan) rośnie o ~0,003 s na delay w linii (2 s po 773 delayach) i po każdym z 6 wystąpień opada
+  o 0,03-0,06 s, dokładnie tyle, ile przewiduje model "3 ms na skok" (n-1 skoków mniej), a nie model prostego łańcucha.
+  Poprawka: timing.pause_values(czas, n komórek, hop_ms) = czas + (n - delaye przerwy) x hop_ms (zaokrąglone do 0,01 s,
+  jeszcze jeden delay, gdy dodatek przekroczy 10 s); fold_repeats(..., hop_ms). Pole "Extra per delay it replaces (ms)"
+  w Advanced ("Repeats: pause of a repeated part", domyślnie 3,0, zapisywane, zmiana planuje piosenkę od nowa; 0 = jak
+  przedtem). 3 ms to pomiar na jednym komputerze: stała do dostrojenia na słuch, nie prawo gry.
+  Na piosence użytkownika przerwy to 3,27 / 4,08 / 4,07 s (były 3,22 / 4,00 / 4,00), po dwa razy; Set Delays od delaya 152
+  w grze i odczyt wszystkich 6 + delaya 1 i 151 klikiem makra: zgodne z planem. Nie naprawione (nie prosił): ten sam narzut
+  zostaje w prostym łańcuchu (piosenka kończy się o ~2 s za późno względem planu); kompensacja per delay w plan_chain
+  byłaby możliwa tą samą wartością, ale tempo 18 daje tick co 5,56 cs, a minimum delaya to 5 cs.
 - NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).

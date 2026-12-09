@@ -117,6 +117,7 @@ class MacroTest(unittest.TestCase):
         musicnote.dirty_ack = None
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
+        musicnote.repeat_hop_ms_var.set(3.0)
         musicnote.paint_table[:] = [list(row) for row in timing.DEFAULT_COLOURS]
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
@@ -936,6 +937,31 @@ class MacroTest(unittest.TestCase):
 
     def test_repeats_are_saved_with_the_other_settings(self):
         self.assertIn("repeat", musicnote._saved_vars())
+        self.assertIn("repeat_hop_ms", musicnote._saved_vars())
+
+    def pauses(self):
+        return [c.value_cs for c in musicnote.chain if c.tick is None]
+
+    def test_the_pause_after_a_phrase_makes_up_for_the_delays_it_replaces(self):
+        self.load_repeating(True)   # 10-tick phrase of 50 cs a tick: the pause is 500 + 9 delays * 3 ms
+        self.assertEqual(self.pauses(), [503, 503])
+
+    def test_changing_the_overhead_plans_the_loaded_song_again(self):
+        self.load_repeating(True)
+        musicnote.repeat_hop_ms_var.set(10.0)
+        musicnote.repeat_hop_changed()
+        self.assertEqual(self.pauses(), [509, 509])
+        musicnote.repeat_hop_ms_var.set(0.0)
+        musicnote.repeat_hop_changed()
+        self.assertEqual(self.pauses(), [500, 500])
+
+    def test_the_overhead_cannot_change_during_a_run(self):
+        self.load_repeating(True)
+        musicnote.is_running = True
+        musicnote.repeat_hop_ms_var.set(10.0)
+        musicnote.repeat_hop_changed()
+        self.assertEqual((musicnote.repeat_hop_ms_var.get(), self.pauses()), (3.0, [503, 503]))
+        self.assertIn("Can't", self.output())
 
     def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
         self.load_repeating(True)

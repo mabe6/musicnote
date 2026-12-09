@@ -96,16 +96,31 @@ def find_repeats(tokens, min_len):
     return sorted(found, key=lambda stretch: stretch[1][0])
 
 
-def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
+def pause_values(total_cs, length, hop_ms=0.0):
+    """Wartości delayów przerwy za fragment z `length` komórek i czasem total_cs.
+
+    Każdy delay, przez który przechodzi sygnał, trwa w grze o hop_ms dłużej niż jego wartość. Fragment to `length`
+    takich skoków, przerwa tylko tyle, ile ma delayów, więc dostaje różnicę: inaczej linia główna rusza za wcześnie.
+    """
+    parts = math.ceil(total_cs / DELAY_MAX_CS)
+    while True:
+        want = total_cs + max(0, math.floor((length - parts) * hop_ms / 10 + 0.5))
+        if math.ceil(want / DELAY_MAX_CS) <= parts:   # the extra can need one more delay: then it has one hop more
+            return [want * (p + 1) // parts - want * p // parts for p in range(parts)]
+        parts += 1
+
+
+def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN, hop_ms=0.0):
     """Powtórzony fragment budujemy raz, a łańcuch odpala go z każdego miejsca, w którym gra.
 
     Każde wystąpienie zastępuje jeden delay przerwy (wartość = czas fragmentu, kilka, gdy > 10 s), a delay tuż przed nim
     odpala dodatkowo pierwszy delay fragmentu. Fragmenty stoją na końcu siatki i nie łączą się z niczym dalej.
-    Czasy komórek zostają te same, więc każda nuta gra w tej samej sekundzie co w prostym łańcuchu.
+    Czasy komórek zostają te same (z hop_ms: także z narzutem gry na każdy delay, patrz pause_values), więc każda nuta
+    gra w tej samej sekundzie co w prostym łańcuchu.
     """
     tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
     stretches = [(length, starts) for length, starts in find_repeats(tokens, min_len)
-                 if len(starts) * math.ceil(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]) / DELAY_MAX_CS)
+                 if len(starts) * len(pause_values(sum(c.value_cs for c in chain[starts[0]:starts[0] + length]), length, hop_ms))
                  < (len(starts) - 1) * length]  # the pause delays must cost less than the cells they replace
     if not stretches:
         return chain
@@ -119,9 +134,7 @@ def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
             continue
         length = stretches[k][0]
         starters.setdefault(len(main) - 1, []).append(k)
-        total = sum(c.value_cs for c in chain[i:i + length])
-        parts = math.ceil(total / DELAY_MAX_CS)
-        main += [Cell(total * (p + 1) // parts - total * p // parts, None) for p in range(parts)]
+        main += [Cell(value, None) for value in pause_values(sum(c.value_cs for c in chain[i:i + length]), length, hop_ms)]
         i += length
     fragments, first = [], []
     for length, starts in stretches:
