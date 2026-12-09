@@ -223,8 +223,18 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   Make Song 14 s (18 połączeń z nutami, 4 kroki), Fix na 10, 20, 2, 7 (po 6 lub 10 klików), Set Delays 15 s (0,25 s na
   18 delayach, 2,50 s na 2). Sprawdzone zaznaczeniem narzędziem 4 (podświetlenie sąsiadów): delay 11 łączy się z 2, 7 i 12
   (nie z 10); delay 10 tylko z 9 (nie z 11); delay 20 tylko z 19 (nie z 21). Fix z dodatkowym łączem działa.
+- Prawdziwa piosenka zbudowana w grze 2026-12-09 (plik Desktop\.nbs, tempo 18, Repeats włączone, świat zresetowany przez
+  użytkownika: czarne delaye, sam łańcuch w rzędach, nuty bez połączeń): 710 delayów zamiast 773, 3 fragmenty (19, 24, 26
+  komórek) po 2 razy; Make Song 1757 klików (204 s z startem), Fix na 10 delayach z listy aplikacji (151, 159, 172, 438, 446,
+  459 → po dwa łącza; 641, 660, 686, 710 → bez łącza dalej; 10 klików albo 6), Set Delays 726 klików (103 s). Sprawdzone w
+  grze: zaznaczenie narzędziem 4: 151 podświetla 152 i 642, 641 i 710 nie podświetlają następnego; wartości narzędziem 6
+  (klik makra + odczyt panelu) zgodne z planem na 12 delayach (1, 2, 152, 160, 641, 642, 660, 661, 686, 687, 700, 710).
+  Fix dla 2, 7, 10, 20 byłby potrzebny tylko po piosence testowej (jej resztki w pierwszym rzędzie).
+- Pułapka mojego sprawdzania: klik zwykłym narzędziem do sterowania komputerem w prawym dolnym rogu siatki (x > ~950, rzędy
+  13-14) narzędziem 6 nie zaznacza (panel pusty), klik makra (skok, -1 px, +1 px, przytrzymanie) zaznacza wszędzie. Odczyt
+  wartości robić klikiem makra (harness valprobe), nie ręcznym.
 - NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
-  słuch); tryb legacy delaya 1. Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
+  słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).
 
 ## Plan (każdy krok: test → poprawka)
