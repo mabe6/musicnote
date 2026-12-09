@@ -760,6 +760,25 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(musicnote.paint_table[3][0], 45)
         musicnote.colour_window.destroy()
 
+    def test_the_colour_window_belongs_to_the_macro_window_so_it_stays_above_it(self):
+        musicnote.always_on_top_var.set(True)
+        musicnote.set_always_on_top()  # a topmost macro window hides every ordinary window opened after it
+        musicnote.open_colour_editor()
+        self.addCleanup(musicnote.colour_window.destroy)
+        self.assertEqual(str(musicnote.colour_window.transient()), str(musicnote.root))
+        musicnote.open_colour_editor()  # a second click brings the same window forward, it does not open another
+        self.assertEqual(len([w for w in musicnote.root.winfo_children() if w.winfo_class() == "Toplevel"
+                              and w.title() == "Paint colours"]), 1)
+
+    def test_the_start_at_fields_and_the_advanced_box_show_only_with_advanced(self):
+        advanced = [musicnote.advanced_frame, *musicnote.start_at_boxes]
+        musicnote.advanced_var.set(False)
+        musicnote.show_advanced()
+        self.assertEqual([w.winfo_manager() for w in advanced], [""] * 3)
+        musicnote.advanced_var.set(True)
+        musicnote.show_advanced()
+        self.assertEqual(sorted(w.winfo_manager() for w in advanced), ["grid", "grid", "pack"])
+
     def test_paint_delays_with_open_tool_equips_tool_3_and_puts_it_away(self):
         self.settings["open_tool"] = True
         musicnote.paint_delays_thread(self.settings)

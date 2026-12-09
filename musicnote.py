@@ -565,8 +565,8 @@ def refresh_labels():
     elif what:
         line = f"Next F5: {describe(what)}"
     else:
-        line = "All points set: click Make Song or Set Delays, then F6"
-    hint_var.set("F5 capture · F6 start/pause · F7 stop/cancel · F8 points\n" + line)
+        line = "All points set: click Make Song, Set Delays or Paint Delays, then F6"
+    hint_var.set("F5 save the point under the mouse · F6 start / pause · F7 stop · F8 show points\n" + line)
 
 def tool_gui_points():
     """Screen positions of tool 4's Unbind block button and tool 6's Delay time field, worked out
@@ -659,6 +659,8 @@ def open_colour_editor():
         return
     colour_window = window = tk.Toplevel(root)
     window.title("Paint colours")
+    window.transient(root)  # an owned window stays above the macro window, also when that one is always on top
+    window.geometry(f"+{root.winfo_rootx() + 30}+{root.winfo_rooty() + 30}")
     tk.Label(window, justify="left", text="A delay gets the first colour whose time it does not pass.\n"
              "Click a colour box (▶), then a colour in the palette. Same times, same colours in every song.").pack(
         padx=8, pady=6)
@@ -1490,9 +1492,15 @@ enable_dpi_awareness()
 root = tk.Tk()
 root.title("Music macro v2.1")
 
-def _row():
-    frame = tk.Frame(root)
-    frame.pack(fill="x", padx=6, pady=2)
+def _box(title):
+    """A titled group of the window."""
+    box = tk.LabelFrame(root, text=title)
+    box.pack(fill="x", padx=6, pady=3)
+    return box
+
+def _row(parent):
+    frame = tk.Frame(parent)
+    frame.pack(fill="x", padx=4, pady=2)
     return frame
 
 def _spin(parent, label, var, to, increment, from_=0, width=6, **options):
@@ -1500,14 +1508,97 @@ def _spin(parent, label, var, to, increment, from_=0, width=6, **options):
     tk.Spinbox(parent, from_=from_, to=to, increment=increment, width=width, textvariable=var,
                **options).pack(side="left", padx=4)
 
+# Values the window edits (the saved ones are listed in _saved_vars)
+cols_var = tk.StringVar()
+rows_var = tk.StringVar()
+skew_x_var = tk.DoubleVar(value=0.0)
+skew_y_var = tk.DoubleVar(value=0.0)
+expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
+open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
+repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
+log_enabled_var = tk.BooleanVar(value=False)
+always_on_top_var = tk.BooleanVar(value=False)
+advanced_var = tk.BooleanVar(value=False)
+wait_base_var = tk.IntVar(value=DEFAULT_BASE_WAIT_MS)  # ms
+wait_per_delay_var = tk.DoubleVar(value=3.0)             # ms per delay in the batch (server lag)
+wait_per_100_conn_var = tk.DoubleVar(value=10.0)         # ms per 100 connections built (client lag)
+delay_tool_wait_var = tk.IntVar(value=2000)             # ms: Tool 6 window opening
+value_field_wait_var = tk.IntVar(value=600)              # ms: before clicking the Tool 6 value field
+fix_delay_var = tk.StringVar()
+job_var = tk.StringVar(value="")  # selected by a job button; F6 starts it
+make_from_var = tk.IntVar(value=1)    # Make Song starts at this delay number
+delays_from_var = tk.IntVar(value=1)  # Set Delays starts at this delay number
+build_progress_var = tk.StringVar()
+delays_progress_var = tk.StringVar()
+paint_progress_var = tk.StringVar()
+
+def set_always_on_top():
+    root.attributes("-topmost", bool(always_on_top_var.get()))
+
+def show_advanced():
+    if advanced_var.get():
+        advanced_frame.pack(fill="x", padx=6, pady=3)  # the last thing in the window
+        for box in start_at_boxes:
+            box.grid()
+    else:
+        advanced_frame.pack_forget()
+        for box in start_at_boxes:
+            box.grid_remove()
+
+def repeat_changed():
+    """The option changes the chain, so the loaded song is planned again."""
+    if _warn_if_run_active("change Repeats"):
+        repeat_var.set(not repeat_var.get())
+    elif saved["song_path"]:
+        load_song(saved["song_path"])
+
 hint_var = tk.StringVar()
 tk.Label(root, textvariable=hint_var, anchor="w", justify="left").pack(fill="x", padx=6, pady=(6, 0))
-output_text = scrolledtext.ScrolledText(root, width=90, height=10)
-output_text.pack(fill="both", expand=True, padx=6, pady=6)
 
-# Points: one button per note, then the two grid corners and the Tool 6 value field
-frame_notes = tk.Frame(root)
-frame_notes.pack(padx=6)
+# Song and run: load the song, then the three jobs and how far each one got
+run_box = _box("Song and run")
+tk.Button(run_box, text="Load NBS", width=14, command=load_nbs).grid(row=0, column=0, padx=2, pady=2)
+repeat_btn = tk.Checkbutton(run_box, text="Repeats (build a repeated part only once)", variable=repeat_var,
+                            command=repeat_changed)
+repeat_btn.grid(row=0, column=1, columnspan=2, sticky="w", padx=8)
+buttons = []
+start_at_boxes = []  # "start at delay" fields: Advanced only
+for line, (part, title, progress_var, from_var) in enumerate((("build", "Make Song", build_progress_var, make_from_var),
+                                                             ("delays", "Set Delays", delays_progress_var, delays_from_var),
+                                                             ("paint", "Paint Delays", paint_progress_var, None)), 1):
+    button = tk.Button(run_box, text=title, width=14, command=lambda p=part: select_job(p))
+    button.grid(row=line, column=0, padx=2, pady=2)
+    buttons.append(button)
+    tk.Label(run_box, textvariable=progress_var, width=30, anchor="w").grid(row=line, column=1, padx=8)
+    if from_var is not None:
+        box = tk.Frame(run_box)
+        box.grid(row=line, column=2, sticky="w")
+        _spin(box, "start at delay", from_var, 100000, 1, from_=1)
+        start_at_boxes.append(box)
+make_song_btn, set_delays_btn, paint_btn = buttons
+tk.Button(run_box, text="Colours...", command=open_colour_editor).grid(row=3, column=2, padx=2, sticky="w")
+button_bg = make_song_btn.cget("bg")
+
+output_text = scrolledtext.ScrolledText(root, width=90, height=8)
+output_text.pack(fill="both", expand=True, padx=6, pady=4)
+
+# Points: the two grid corners, the grid size, and one button per note
+points_box = _box("Points: click a button, put the mouse on that spot in the game, press F5")
+corners_row = _row(points_box)
+corner_buttons = {}
+for corner in CORNERS:
+    corner_buttons[corner] = tk.Button(corners_row, width=22, command=lambda c=corner: set_target(("corner", c)))
+    corner_buttons[corner].pack(side="left", padx=2)
+grid_row = _row(points_box)
+for label, var in (("Columns", cols_var), ("Rows", rows_var)):
+    tk.Label(grid_row, text=label).pack(side="left", padx=(8, 0))
+    tk.Entry(grid_row, textvariable=var, width=5).pack(side="left", padx=4)
+for label, var in (("Skew X", skew_x_var), ("Skew Y", skew_y_var)):
+    _spin(grid_row, label, var, 0.5, 0.01, from_=-0.5, format="%.2f")
+show_grid_btn = tk.Button(grid_row, text="Show Points (F8)", width=16, command=toggle_overlay)
+show_grid_btn.pack(side="left", padx=8)
+frame_notes = tk.Frame(points_box)
+frame_notes.pack(padx=6, pady=(2, 4))
 note_buttons = {}
 clear_buttons = {}  # the X next to each note: reset only that note
 for i, note in enumerate(NOTE_NAMES):
@@ -1520,117 +1611,43 @@ for i, note in enumerate(NOTE_NAMES):
 reset_notes_btn = tk.Button(frame_notes, text="Reset all notes", command=reset_notes)
 reset_notes_btn.grid(row=3, column=4, columnspan=3, sticky="ew", padx=3, pady=1)  # the free cells after F#24
 
-points_row = _row()
-corner_buttons = {}
-for corner in CORNERS:
-    corner_buttons[corner] = tk.Button(points_row, width=22, command=lambda c=corner: set_target(("corner", c)))
-    corner_buttons[corner].pack(side="left", padx=2)
-
-# Song and grid
-cols_var = tk.StringVar()
-rows_var = tk.StringVar()
-skew_x_var = tk.DoubleVar(value=0.0)
-skew_y_var = tk.DoubleVar(value=0.0)
-grid_row = _row()
-tk.Button(grid_row, text="Load NBS", width=10, command=load_nbs).pack(side="left", padx=2)
-for label, var in (("Cols", cols_var), ("Rows", rows_var)):
-    tk.Label(grid_row, text=label).pack(side="left", padx=(8, 0))
-    tk.Entry(grid_row, textvariable=var, width=5).pack(side="left", padx=4)
-for label, var in (("Skew X", skew_x_var), ("Skew Y", skew_y_var)):
-    _spin(grid_row, label, var, 0.5, 0.01, from_=-0.5, format="%.2f")
-show_grid_btn = tk.Button(grid_row, text="Show Points (F8)", width=16, command=toggle_overlay)
-show_grid_btn.pack(side="left", padx=8)
-
-# Options
-expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
-open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
-repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
-log_enabled_var = tk.BooleanVar(value=False)
-always_on_top_var = tk.BooleanVar(value=False)
-advanced_var = tk.BooleanVar(value=False)
-
-def set_always_on_top():
-    root.attributes("-topmost", bool(always_on_top_var.get()))
-
-def show_advanced():
-    if advanced_var.get():
-        advanced_frame.pack(fill="x", before=run_row)
-    else:
-        advanced_frame.pack_forget()
-
-def repeat_changed():
-    """The option changes the chain, so the loaded song is planned again."""
-    if _warn_if_run_active("change Repeats"):
-        repeat_var.set(not repeat_var.get())
-    elif saved["song_path"]:
-        load_song(saved["song_path"])
-
-options_row = _row()
-_spin(options_row, "FPS", expected_fps_var, 240, 5, from_=5, width=5)
-tk.Checkbutton(options_row, text="Open tool", variable=open_tool_var).pack(side="left", padx=(12, 0))
-repeat_btn = tk.Checkbutton(options_row, text="Repeats", variable=repeat_var, command=repeat_changed)
-repeat_btn.pack(side="left", padx=(8, 0))
+# Settings
+settings_box = _box("Settings")
+options_row = _row(settings_box)
+_spin(options_row, "Lowest FPS in game", expected_fps_var, 240, 5, from_=5, width=5)
+tk.Checkbutton(options_row, text="Press tool key (4 / 6) at start", variable=open_tool_var).pack(side="left", padx=(12, 0))
 tk.Checkbutton(options_row, text="Always on top", variable=always_on_top_var,
                command=set_always_on_top).pack(side="left", padx=(8, 0))
 tk.Checkbutton(options_row, text="Save log file", variable=log_enabled_var).pack(side="left", padx=(8, 0))
-tk.Checkbutton(options_row, text="Advanced", variable=advanced_var,
+tk.Checkbutton(options_row, text="Advanced options", variable=advanced_var,
                command=show_advanced).pack(side="left", padx=(8, 0))
 
-# Advanced: waits, and fixing the delay where a mistake was heard
-wait_base_var = tk.IntVar(value=DEFAULT_BASE_WAIT_MS)  # ms
-wait_per_delay_var = tk.DoubleVar(value=3.0)             # ms per delay in the batch (server lag)
-wait_per_100_conn_var = tk.DoubleVar(value=10.0)         # ms per 100 connections built (client lag)
-delay_tool_wait_var = tk.IntVar(value=2000)             # ms: Tool 6 window opening
-value_field_wait_var = tk.IntVar(value=600)              # ms: before clicking the Tool 6 value field
-fix_delay_var = tk.StringVar()
-
-advanced_frame = tk.Frame(root)
-waits_row = tk.Frame(advanced_frame)
-waits_row.pack(fill="x", padx=6, pady=2)
-_spin(waits_row, "Wait after note (ms)", wait_base_var, 30000, 10)
-_spin(waits_row, "+ ms/delay", wait_per_delay_var, 100, 0.5)
-_spin(waits_row, "+ ms/100 connections", wait_per_100_conn_var, 1000, 1)
-tool_row = tk.Frame(advanced_frame)
-tool_row.pack(fill="x", padx=6, pady=2)
-_spin(tool_row, "Tool 6 open (ms)", delay_tool_wait_var, 10000, 100)
-_spin(tool_row, "Before value field (ms)", value_field_wait_var, 10000, 10)
-fix_row = tk.Frame(advanced_frame)
-fix_row.pack(fill="x", padx=6, pady=2)
-tk.Label(fix_row, text="Heard a mistake at (delay)").pack(side="left", padx=(8, 0))
+# Advanced: waits, and repairing a delay
+advanced_frame = tk.LabelFrame(root, text="Advanced")
+waits_box = tk.LabelFrame(advanced_frame, text="Make Song: wait after each note click = base + per delay + per 100 connections")
+waits_box.pack(fill="x", padx=4, pady=2)
+_spin(waits_box, "Base (ms)", wait_base_var, 30000, 10)
+_spin(waits_box, "+ per delay in the batch (ms)", wait_per_delay_var, 100, 0.5)
+_spin(waits_box, "+ per 100 built connections (ms)", wait_per_100_conn_var, 1000, 1, width=5)
+tool_box = tk.LabelFrame(advanced_frame, text="Set Delays (tool 6)")
+tool_box.pack(fill="x", padx=4, pady=2)
+_spin(tool_box, "Wait for the tool window (ms)", delay_tool_wait_var, 10000, 100)
+_spin(tool_box, "Wait before the time field (ms)", value_field_wait_var, 10000, 10)
+repair_box = tk.LabelFrame(advanced_frame, text="Repair")
+repair_box.pack(fill="x", padx=4, pady=2)
+fix_row = _row(repair_box)
+tk.Label(fix_row, text="Delay no.").pack(side="left", padx=(8, 0))
 fix_entry = tk.Entry(fix_row, textvariable=fix_delay_var, width=7)
 fix_entry.pack(side="left", padx=4)
 fix_entry.bind("<Return>", lambda e: select_job("fix"))
-fix_btn = tk.Button(fix_row, text="Fix", width=8, command=lambda: select_job("fix"))
+fix_btn = tk.Button(fix_row, text="Fix delay", width=10, command=lambda: select_job("fix"))
 fix_btn.pack(side="left", padx=2)
-clear_btn = tk.Button(fix_row, text="Clear Song", width=10, command=lambda: select_job("clear"))
-clear_btn.pack(side="left", padx=(24, 2))
-
-# Run: the two jobs and how far each one got
-job_var = tk.StringVar(value="")  # selected by a job button; F6 starts it
-make_from_var = tk.IntVar(value=1)    # Make Song starts at this delay number
-delays_from_var = tk.IntVar(value=1)  # Set Delays starts at this delay number
-build_progress_var = tk.StringVar()
-delays_progress_var = tk.StringVar()
-paint_progress_var = tk.StringVar()
-run_row = _row()
-buttons = []
-for line, (part, title, progress_var) in enumerate((("build", "Make Song", build_progress_var),
-                                                   ("delays", "Set Delays", delays_progress_var),
-                                                   ("paint", "Paint Delays", paint_progress_var))):
-    button = tk.Button(run_row, text=title, width=14, command=lambda p=part: select_job(p))
-    button.grid(row=line, column=0, padx=2, pady=2)
-    buttons.append(button)
-    tk.Label(run_row, textvariable=progress_var, width=30, anchor="w").grid(row=line, column=1, padx=8)
-make_song_btn, set_delays_btn, paint_btn = buttons
-tk.Button(run_row, text="Colours...", command=open_colour_editor).grid(row=2, column=2, padx=2)
-button_bg = make_song_btn.cget("bg")
-
-# Advanced: pick the delay number to start from, and the full table
-start_row = tk.Frame(advanced_frame)
-start_row.pack(fill="x", padx=6, pady=2)
-_spin(start_row, "Make Song from delay", make_from_var, 100000, 1, from_=1)
-_spin(start_row, "Set Delays from delay", delays_from_var, 100000, 1, from_=1)
-tk.Button(start_row, text="Show delay table", command=show_table).pack(side="left", padx=16)
+tk.Label(fix_row, text="heard a mistake there? builds that delay's links again", fg="gray40").pack(side="left", padx=8)
+clear_row = _row(repair_box)
+clear_btn = tk.Button(clear_row, text="Clear Song", width=10, command=lambda: select_job("clear"))
+clear_btn.pack(side="left", padx=(8, 2))
+tk.Label(clear_row, text="unbinds every note from its delays (the delays stay)", fg="gray40").pack(side="left", padx=8)
+tk.Button(clear_row, text="Show delay table", command=show_table).pack(side="right", padx=4)
 
 points_overlay = Overlay(root)
 status_overlay = Overlay(root)

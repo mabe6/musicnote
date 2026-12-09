@@ -186,7 +186,20 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   jest tylko odznaczana); F6 pauzuje między nutami, start zaczyna od początku. Po końcu zapomina postęp Make Song
   (kolejny Make Song bez pytania), po przerwaniu go zostawia i każe wyczyścić zaznaczenie (4, 4) i powtórzyć.
 - Pomysł użytkownika ("dobry pomysł"). Wyłączanie "Show visuals" na czas budowy robi sam użytkownik, makro tego nie robi.
-- Test w grze: czeka (czyściłby piosenkę testową z powtórzeniem, zanim użytkownik ją odsłucha).
+- Test w grze 2026-12-09 (piosenka testowa z powtórzeniem, FPS 30): Make Song (22 kliki, 14 s) → linie z nut do delayów
+  widać; Clear Song (8 klików: 4 nuty × nuta + Unbind, ~2 s klikania) → linie nut zniknęły, łańcuch delayów został;
+  Make Song znowu zbudował to samo (świat gotowy do odsłuchu). Liczenie pikseli magenty (lines.py) tu NIE rozróżnia
+  (1643 po budowie, 1590 po czyszczeniu: łańcuch w rzędach też daje magentę), rozstrzygnął zrzut. Nie sprawdzone:
+  Clear Song na pełnej piosence (25 nut) i pauza F6 w trakcie.
+
+## Okno (GUI, 2026-12-09)
+- Układ od góry w kolejności pracy: podpowiedź klawiszy, ramka "Song and run" (Load NBS, Repeats, Make Song / Set Delays /
+  Paint Delays z postępem, "Colours...", w Advanced pola "start at delay"), log, ramka "Points" (rogi, Columns / Rows /
+  Skew, "Show Points", nuty z ✕), "Settings", w Advanced ramki: czekanie po nucie, Set Delays (narzędzie 6), Repair
+  (Delay no. + "Fix delay", "Clear Song", "Show delay table"). Nazwy zmienione na opisowe (np. "Lowest FPS in game",
+  "Press tool key (4 / 6) at start", "Wait for the tool window (ms)"); nazwy zmiennych kodu bez zmian.
+- Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
+  zwykłe okno otwarte później (zgłoszenie użytkownika).
 
 ## Powtórzenia ("Repeats", 2026-12-09)
 - Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
