@@ -118,9 +118,23 @@ Fix sprawdzony w grze na delayu 77 i na końcu rzędu 720 (patrz wyżej); delay 
 Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
 Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają
 się kolorem, nie reliefem (Tk sam zmienia relief przy kliku: wyglądało jak podwójny klik).
-## Pomysły (jeszcze nie robione)
-- Trzecia opcja jak w malarzu: makro MALUJE delaye (jak malarz maluje bloki): każdy inny czas delaya = inny kolor
-  (tak jak w tutorialach na YouTube), kolor dobierany do czasu.
+## Ustalenia użytkownika 2026-12-09 (kolejność prac)
+- TAK: test szybkości, powtórzenia (opcja), kolorowanie delayów. NIE: uproszczenie punktów nut (zostają ręczne F5),
+  ostrzeżenie AFK. "Build chain" (łączenie łańcucha) niezrozumiałe dla użytkownika: nie robić bez wyjaśnienia.
+- Test szybkości METODĄ UŻYTKOWNIKA: piosenka zbudowana, zmieniamy ustawienia prędkości i puszczamy Make Song jeszcze raz;
+  trafiony klik ODŁĄCZA połączenie, więc resztki połączeń do nut = pominięte kliki przy tej prędkości (świat do ręcznego
+  resetu). Idziemy od wolniejszych do szybszych, żeby po udanym biegu świat był czysty, a potem znów budujemy.
+  Resztki liczę (tylko w moich testach, nie w makrze) pikselami linii w zrzucie z narzędziem 4: czysty świat ~1,2 tys.,
+  pełna budowa ~97 tys. px magenty, jedno połączenie ~50 px (pojedynczej resztki nie widać, kilka tak).
+  Wyniki (Roblox u użytkownika: FPS 113-143, Performance Stats): FPS 30 w makrze = 223 s, dokładnie; FPS 60 = ~110 s,
+  ale zostało ~25 % połączeń (26 tys. px): za szybko. Klik = 3 klatki (−1 px, +1 px, przytrzymanie). Do sprawdzenia: 40, 45, 50;
+  jeden ruch względny (cel o 1 px z lewej) = 2 klatki na klik; wyłączone "Show visuals".
+- Powtórzenia: OPCJA (pole wyboru, domyślnie wyłączona), ma działać wielokrotnie bez przeładowania gry; obawa użytkownika:
+  tryb z licznikiem skończy się jednorazowy. Najpierw mały eksperyment w grze (pętla / licznik z kilku delayów), potem kod.
+- Kolorowanie delayów (po Set Delays, opcja): kolor = klasa prędkości delaya (szybkie vs wolniejsze, skala log czasu), użyć
+  kodu malarza (E:\WORKSPACE\babft_image_painter: strokes.py, geometry.py, DesktopBackend.click / paint_path / enter_rgb), bez
+  Knob/PaintPace i bez rund napraw. Narzędzie 3: paleta heksagonalna ~100 kolorów + "More" (pola RGB), położenie lewy bok okna;
+  jego pozycje liczyć z okna jak GUI narzędzi 4 i 6 (pomiar na kilku rozmiarach), nie łapać ręcznie.
 - Wyłączanie "Show visuals" na czas budowy, jeśli skraca lag (najpierw zmierzyć).
 Zostały: 7 (powtórzenia) i 8 (opcje).
 ## Plan (każdy krok: test → poprawka)
