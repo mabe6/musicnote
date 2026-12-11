@@ -118,7 +118,6 @@ class MacroTest(unittest.TestCase):
         musicnote.colour_choice.clear()
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
-        musicnote.repeat_hop_ms_var.set(3.0)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -914,17 +913,17 @@ class MacroTest(unittest.TestCase):
     def test_with_repeats_the_phrase_is_built_once_and_the_player_is_told_which_links_differ(self):
         self.load_repeating(True)
         text = self.output()
-        self.assertEqual(len(musicnote.chain), 16)
-        self.assertIn("Delay blocks needed: 16", text)
-        self.assertIn("Repeats: 8 delays saved (24 -> 16)", text)
-        for line in ("delay 1 -> 2 and 7", "delay 4 -> 5 and 7", "delay 6 -> nothing", "delay 16 -> nothing"):
+        self.assertEqual(len(musicnote.chain), 34)
+        self.assertIn("Delay blocks needed: 34", text)
+        self.assertIn("Repeats: 10 more delays (24 -> 34), 10 fewer note connections", text)
+        for line in ("delay 1 -> 2 and 25", "delay 13 -> 14 and 25", "delay 24 -> nothing", "delay 34 -> nothing"):
             self.assertIn(line, text)
         self.assertNotIn("delay 2 ->", text)
 
     def test_ticking_repeats_plans_the_loaded_song_again_and_unticking_brings_it_back(self):
         self.load_repeating(False)
         musicnote.repeat_btn.invoke()
-        self.assertEqual(len(musicnote.chain), 16)
+        self.assertEqual(len(musicnote.chain), 34)
         musicnote.repeat_btn.invoke()
         self.assertEqual(len(musicnote.chain), 24)
 
@@ -937,44 +936,19 @@ class MacroTest(unittest.TestCase):
 
     def test_repeats_are_saved_with_the_other_settings(self):
         self.assertIn("repeat", musicnote._saved_vars())
-        self.assertIn("repeat_hop_ms", musicnote._saved_vars())
-
-    def pauses(self):
-        return [c.value_cs for c in musicnote.chain if c.tick is None]
-
-    def test_the_pause_after_a_phrase_makes_up_for_the_delays_it_replaces(self):
-        self.load_repeating(True)   # 10-tick phrase of 50 cs a tick: the pause is 500 + 9 delays * 3 ms
-        self.assertEqual(self.pauses(), [503, 503])
-
-    def test_changing_the_overhead_plans_the_loaded_song_again(self):
-        self.load_repeating(True)
-        musicnote.repeat_hop_ms_var.set(10.0)
-        musicnote.repeat_hop_changed()
-        self.assertEqual(self.pauses(), [509, 509])
-        musicnote.repeat_hop_ms_var.set(0.0)
-        musicnote.repeat_hop_changed()
-        self.assertEqual(self.pauses(), [500, 500])
-
-    def test_the_overhead_cannot_change_during_a_run(self):
-        self.load_repeating(True)
-        musicnote.is_running = True
-        musicnote.repeat_hop_ms_var.set(10.0)
-        musicnote.repeat_hop_changed()
-        self.assertEqual((musicnote.repeat_hop_ms_var.get(), self.pauses()), (3.0, [503, 503]))
-        self.assertIn("Can't", self.output())
 
     def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
         self.load_repeating(True)
-        self.fix(4)
+        self.fix(13)
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
-        self.assertEqual(self.clicks(), [cells[3], UNBIND, cells[2], cells[3], cells[3], cells[4], cells[3], cells[6],
-                                         cells[3], (20, 500)])
+        self.assertEqual(self.clicks(), [cells[12], UNBIND, cells[11], cells[12], cells[12], cells[13], cells[12], cells[24],
+                                         cells[12], (20, 500)])
 
     def test_fix_of_the_end_of_the_main_line_connects_nothing_after_it(self):
         self.load_repeating(True)
-        self.fix(6)
+        self.fix(24)
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
-        self.assertEqual(self.clicks(), [cells[5], UNBIND, cells[4], cells[5], cells[5], (10, 500)])
+        self.assertEqual(self.clicks(), [cells[23], UNBIND, cells[22], cells[23], cells[23], (10, 500)])
 
     def test_fix_on_a_song_not_built_here_asks_first(self):
         musicnote.fix_delay_var.set("2")

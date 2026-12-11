@@ -324,7 +324,7 @@ def load_nbs():
         load_song(file_path)
 
 def load_song(file_path):
-    global chain, song_name, planned_hop_ms
+    global chain, song_name
 
     try:
         song = pynbs.read(file_path)
@@ -342,9 +342,8 @@ def load_song(file_path):
                 skipped += 1
         new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes)
         straight = len(new_chain)
-        hop_ms = min(50.0, max(0.0, _number(repeat_hop_ms_var)))  # a typed 1e9 must not stretch the pauses for ever
         if repeat_var.get():
-            new_chain = timing.fold_repeats(new_chain, keys_by_tick, hop_ms=hop_ms)
+            new_chain = timing.fold_repeats(new_chain, keys_by_tick)
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
         output_text.see(tk.END)
@@ -353,7 +352,6 @@ def load_song(file_path):
     notes_by_tick.clear()
     notes_by_tick.update(keys_by_tick)
     chain = new_chain
-    planned_hop_ms = hop_ms
     song_name = os.path.basename(file_path)
 
     compute_required_counts()
@@ -365,8 +363,10 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
                                f"{f' ({fillers} empty, for gaps over 10 s or repeats)' if fillers else ''}"
                                f"  |  connections: {sum(len(k) for k in notes_by_tick.values())}\n")
-    if len(chain) < straight:
-        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
+    if any(c.to is not None for c in chain):
+        built = sum(len(notes_by_tick[c.tick]) for c in chain if c.tick is not None)
+        output_text.insert(tk.END, f"Repeats: {len(chain) - straight} more delays ({straight} -> {len(chain)}), "
+                                   f"{sum(len(k) for k in notes_by_tick.values()) - built} fewer note connections. "
                                    "The chain is not one straight line: connect these by hand or run Fix on each:\n")
         for i, cell in enumerate(chain):
             if cell.to is not None:
@@ -800,7 +800,7 @@ def _saved_vars():
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
-            "repeat_hop_ms": repeat_hop_ms_var, "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
+            "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
 
 def schedule_save(*_):
     """A setting changed: save it shortly (as the painter, not only at the next run or close)."""
@@ -1494,8 +1494,6 @@ skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
 repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
-repeat_hop_ms_var = tk.DoubleVar(value=3.0)  # ms the game adds to every delay a signal passes (measured on one PC)
-planned_hop_ms = 3.0                          # the value the loaded song was planned with
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
 advanced_var = tk.BooleanVar(value=False)
@@ -1529,15 +1527,6 @@ def repeat_changed():
     """The option changes the chain, so the loaded song is planned again."""
     if _warn_if_run_active("change Repeats"):
         repeat_var.set(not repeat_var.get())
-    elif saved["song_path"]:
-        load_song(saved["song_path"])
-
-def repeat_hop_changed(*_):
-    """The extra per delay changes the pauses of repeated parts, so the loaded song is planned again."""
-    if _number(repeat_hop_ms_var) == planned_hop_ms:
-        return
-    if _warn_if_run_active("change the repeat pause correction"):
-        repeat_hop_ms_var.set(planned_hop_ms)
     elif saved["song_path"]:
         load_song(saved["song_path"])
 
@@ -1622,17 +1611,6 @@ tool_box = tk.LabelFrame(advanced_frame, text="Set Delays (tool 6)")
 tool_box.pack(fill="x", padx=4, pady=2)
 _spin(tool_box, "Wait for the tool window (ms)", delay_tool_wait_var, 10000, 100)
 _spin(tool_box, "Wait before the time field (ms)", value_field_wait_var, 10000, 10)
-repeat_box = tk.LabelFrame(advanced_frame, text="Repeats: pause of a repeated part")
-repeat_box.pack(fill="x", padx=4, pady=2)
-repeat_row = _row(repeat_box)
-tk.Label(repeat_row, text="Extra per delay it replaces (ms)").pack(side="left", padx=(8, 0))
-repeat_hop_spin = tk.Spinbox(repeat_row, from_=0, to=50, increment=0.5, width=6, textvariable=repeat_hop_ms_var,
-                             format="%.1f", command=repeat_hop_changed)
-repeat_hop_spin.pack(side="left", padx=4)
-for event in ("<Return>", "<FocusOut>"):
-    repeat_hop_spin.bind(event, repeat_hop_changed)
-tk.Label(repeat_row, text="the game adds this to every delay; 0 = a repeat resumes the song too early", fg="gray40").pack(
-    side="left", padx=8)
 repair_box = tk.LabelFrame(advanced_frame, text="Repair")
 repair_box.pack(fill="x", padx=4, pady=2)
 fix_row = _row(repair_box)
