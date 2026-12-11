@@ -217,26 +217,26 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 
 ## Powtórzenia ("Repeats", 2026-12-09)
 - Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
-  Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej); na linii głównej każde jego
-  wystąpienie to TE SAME delaye (te same wartości) BEZ nut, a delay TUŻ PRZED wystąpieniem odpala dodatkowo pierwszy delay
-  fragmentu (od 2026-12-10; wcześniej jedna przerwa za cały fragment, patrz "Narzut gry"). Czasy komórek się nie zmieniają: każda nuta gra w tej samej
-  sekundzie co w prostym łańcuchu (test_timing.FoldRepeatsTest). Opiera się na faktach z "Fakty o grze": kilka wejść = LUB,
-  delay → delay w dowolną stronę, jeden delay odpala wiele.
-- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
+  Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej) jako GWIAZDA (od 2026-12-11): każda
+  jego nuta ma własny delay o czasie OD POCZĄTKU fragmentu (suma wartości komórek do tej nuty), a wszystkie odpala delay tuż
+  przed wystąpieniem. Na linii głównej każde wystąpienie to JEDEN delay o czasie całego fragmentu. Ten delay i delay ostatniej
+  nuty fragmentu mają tę samą wartość i startują razem, więc kończą się razem w KAŻDYM modelu narzutu gry (ok. 3 ms na delay),
+  a każda nuta ma narzut jednego delaya: nic nie trzeba dodawać ani mierzyć. Czasy nut jak w prostym łańcuchu (cell_times,
+  test_timing.FoldRepeatsTest). Opiera się na faktach: kilka wejść = LUB, delay → delay w dowolną stronę, jeden delay odpala wiele.- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
   skrót kroczący), timing.fold_repeats, Cell.to (numery odpalanych delayów; None = następny w siatce, () = nic),
   timing.chain_edges (jedyne źródło połączeń delay → delay; używa go Fix), cell_times idzie po połączeniach.
-  Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Składa się zawsze, gdy fragment ma
-  REPEAT_MIN komórek i występuje 2+ razy: delayów jest o długość każdego fragmentu WIĘCEJ niż w prostym łańcuchu, nuty
-  łączy się raz.
-- GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
+  Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Warunki składania: fragment trwa najwyżej
+  DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu; dłuższe zostają zwykłymi komórkami) i kolejne zagranie zaczyna
+  się najwcześniej po 2 x czas fragmentu od poprzedniego (ZAŁOŻENIE: delay jest zajęty przez swoją wartość po odpaleniu, więc
+  wcześniejsze zagranie zgubiłoby nuty; bliższe zagranie zostaje zwykłymi komórkami; nie sprawdzone w grze).- GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
   Po wczytaniu raport wypisuje "delay N -> a and b" dla każdej komórki, której łącza różnią się od prostej linii
   (tabela też). Użytkownik stawia łańcuch jak zawsze po kolei, a potem uruchamia Fix na wypisanych delayach (Fix łączy
   dokładnie krawędzie planu, więc usuwa też błędne łącze przez przerwę w linii) albo łączy je ręcznie.
-- Wynik na piosence użytkownika (773 delaye): 3 fragmenty (19, 24 i 26 komórek, każdy 2 razy) = 842 delaye (773 + 69;
-  138 pustych), 1735 połączeń z nutami zamiast 1924 (189 mniej, ~21 s z 223 s); linia główna ma wszystkie wartości prostego
-  łańcucha, koniec linii głównej o tej samej sekundzie (128,94 s). Mała oszczędność: użytkownik to akceptuje ("nie widzę
-  problemu z postawieniem paru delays więcej"). Stan sprzed 2026-12-10: 710 delayów (jedna przerwa za fragment).
-- Przygotowanie w grze 2026-12-09 (repeat_test.nbs, 20 delayów w pierwszym rzędzie istniejącej siatki, rozstaw 48 x 17):
+- Wynik na piosence użytkownika (773 delaye): 3 fragmenty (19, 24 i 26 komórek, każdy 2 razy) = 710 delayów (6 pustych
+  przerw), 1735 połączeń z nutami zamiast 1924; różnych wartości delayów 14 -> 43 (offsety fragmentów: więcej grup w Set Delays
+  i więcej kolorów w Paint Delays). Raport: "delay 151 -> 152 and 642-660", ..., "delay 641-710 -> nothing" (fragmenty nie
+  łączą się ze sobą ani z niczym dalej; Fix tylko na 6 delayach startujących). Cel użytkownika: MNIEJ delayów i dokładnie
+  1:1; wersje z tyloma samymi delayami (842, commit 9059ae2) i z 3 ms (710, ec60417) odrzucone, gwiazda daje oba.- Przygotowanie w grze 2026-12-09 (repeat_test.nbs, 20 delayów w pierwszym rzędzie istniejącej siatki, rozstaw 48 x 17):
   Make Song 14 s (18 połączeń z nutami, 4 kroki), Fix na 10, 20, 2, 7 (po 6 lub 10 klików), Set Delays 15 s (0,25 s na
   18 delayach, 2,50 s na 2). Sprawdzone zaznaczeniem narzędziem 4 (podświetlenie sąsiadów): delay 11 łączy się z 2, 7 i 12
   (nie z 10); delay 10 tylko z 9 (nie z 11); delay 20 tylko z 19 (nie z 21). Fix z dodatkowym łączem działa.
@@ -256,18 +256,10 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   Skutki: (1) po 641 delayach piosenka kończy się o ~2 s za późno (tempo ~1,8 % wolniejsze); (2) fragment z n komórek to n
   takich skoków, a jedna przerwa, która go zastępowała, tylko jeden: po każdym z 6 wystąpień linia główna ruszała o
   (n-1) x 3 ms = 0,05-0,08 s za wcześnie (użytkownik usłyszał: "idzie dalej za szybko").
-  DECYZJE UŻYTKOWNIKA 2026-12-10: piosenki nie zmieniać ("nie dodawaj sztucznie sekund", makro ma być proste), więc (1)
-  zostaje (próba odejmowania narzutu w plan_chain, commit cd70184, wycofana). (2): najpierw przerwa wydłużona o (n-1) x hop
-  z polem hop (commit ec60417, wariant B), potem użytkownik: "zamiast tych 3 ms nie możesz tego zrobić automatycznie? ...
-  ustaw je tak, by razem dały tę liczbę": przerwa to teraz tyle samo delayów co fragment (kopia jego wartości, bez nut),
-  więc sygnał na obu drogach przechodzi przez tyle samo delayów, a narzut zgadza się w KAŻDYM modelu (stały, per wartość),
-  bez żadnej stałej i bez pola. Koszt: +69 delayów na piosence użytkownika (842 zamiast 710; nie ma już oszczędności
-  delayów, została oszczędność połączeń z nutami). timing.fold_repeats bez hop_ms, pause_values usunięte.
-  2026-12-11: użytkownik próbował wrócić do 3 ms, ale potem: "chodzi o to, by było poprawnie 1:1 do piosenki z czasem, jeśli się
-  da, nie może być inaczej" -> zostaje wariant z tyloma samymi delayami (dokładny; wariant z hop 3 ms był przybliżeniem).
-  NIE zrobione: ten sam narzut kumuluje się w całym łańcuchu (piosenka kończy się ~2 s za późno, tempo ~1,8 % wolniejsze);
-  dokładnie 1:1 wymagałoby odejmowania narzutu od każdego delaya (stała zmierzona na jednym komputerze; próba w cd70184,
-  odrzucona jako "sztuczne sekundy"). Do decyzji użytkownika.
+  DECYZJE UŻYTKOWNIKA 2026-12-10/11: piosenki nie zmieniać ("nie dodawaj sztucznie sekund"), więc (1) zostaje (próba
+  odejmowania narzutu w plan_chain, commit cd70184, wycofana; użytkownik: zwykły łańcuch "brzmi idealnie", bo to równomierne
+  spowolnienie). (2) naprawione strukturą, nie stałą: patrz "Powtórzenia" (gwiazda). Poprzednie podejścia: przerwa + (n-1) x hop
+  (ec60417), przerwa z tyloma delayami co fragment (9059ae2, +132 delaye).
   Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona: wymagałaby zmiany czasów piosenki.- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).

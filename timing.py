@@ -99,18 +99,31 @@ def find_repeats(tokens, min_len):
 def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
     """Powtórzony fragment budujemy raz (nuty łączymy raz), a łańcuch odpala go z każdego miejsca, w którym gra.
 
-    Linia główna zachowuje KAŻDY delay prostego łańcucha, ale w miejscach powtórzeń bez nut (puste delaye o tych samych
-    wartościach), a delay tuż przed powtórzeniem odpala dodatkowo pierwszy delay fragmentu. Sygnał na linii głównej i we
-    fragmencie przechodzi przez tyle samo delayów, więc narzut gry na delay (ok. 3 ms) jest jednakowy po obu stronach i
-    linia główna rusza dokładnie z końcem fragmentu, bez żadnej stałej. Fragmenty stoją na końcu siatki i nie łączą się
-    z niczym dalej. Czasy komórek zostają te same, więc każda nuta gra w tej samej sekundzie co w prostym łańcuchu.
-    Koszt: o długość każdego fragmentu więcej delayów (zyskujemy połączenia z nutami: tylko raz).
+    Fragment to "gwiazda": każda jego nuta ma własny delay o czasie od początku fragmentu (suma wartości komórek do tej
+    nuty), a wszystkie odpala jeden delay tuż przed fragmentem. Linia główna czeka na fragment na JEDNYM delayu o czasie
+    całego fragmentu. Ten delay i delay ostatniej nuty fragmentu mają tę samą wartość i startują razem, więc kończą się
+    razem w każdym modelu narzutu gry (ok. 3 ms na delay), a każda nuta dostaje narzut tylko jednego delaya: nic nie trzeba
+    dodawać ani mierzyć. Czas każdej nuty jak w prostym łańcuchu (cell_times).
+    Warunki: fragment trwa najwyżej DELAY_MAX_CS (nuty mają czas od startu w jednym delayu), a kolejne zagranie zaczyna
+    się najwcześniej po podwójnym czasie fragmentu (delay jest zajęty przez swoją wartość po odpaleniu, więc wcześniejsze
+    zagranie zgubiłoby nuty): bliższe zagranie zostaje zwykłymi komórkami. Fragmenty stoją na końcu siatki.
     """
     tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
-    stretches = find_repeats(tokens, min_len)
+    ends = []
+    for c in chain:
+        ends.append((ends[-1] if ends else 0) + c.value_cs)
+    stretches = []   # (length, starts, whole time)
+    for length, starts in find_repeats(tokens, min_len):
+        total = sum(c.value_cs for c in chain[starts[0]:starts[0] + length])
+        kept = []
+        for start in starts:
+            if not kept or ends[start - 1] - ends[kept[-1] - 1] >= 2 * total:
+                kept.append(start)
+        if total <= DELAY_MAX_CS and len(kept) > 1:
+            stretches.append((length, kept, total))
     if not stretches:
         return chain
-    which = {start: k for k, (_, starts) in enumerate(stretches) for start in starts}
+    which = {start: k for k, (_, starts, _) in enumerate(stretches) for start in starts}
     main, starters, i = [], {}, 0
     while i < len(chain):
         k = which.get(i)
@@ -118,17 +131,19 @@ def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
             main.append(chain[i])
             i += 1
             continue
-        length = stretches[k][0]
+        length, _, total = stretches[k]
         starters.setdefault(len(main) - 1, []).append(k)
-        main += [Cell(c.value_cs, None) for c in chain[i:i + length]]
+        main.append(Cell(total, None))
         i += length
     fragments, first = [], []
-    for length, starts in stretches:
-        first.append(len(main) + len(fragments))
-        fragments += chain[starts[0]:starts[0] + length]
-        fragments[-1] = fragments[-1]._replace(to=())
+    for length, starts, _ in stretches:
+        first.append([len(main) + len(fragments) + n for n in range(length)])
+        offset = 0
+        for c in chain[starts[0]:starts[0] + length]:
+            offset += c.value_cs
+            fragments.append(Cell(offset, c.tick, ()))
     for cell, ks in starters.items():
-        main[cell] = main[cell]._replace(to=(cell + 1, *(first[k] for k in ks)))
+        main[cell] = main[cell]._replace(to=(cell + 1, *(j for k in ks for j in first[k])))
     main[-1] = main[-1]._replace(to=())
     return main + fragments
 

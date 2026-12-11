@@ -363,14 +363,11 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
                                f"{f' ({fillers} empty, for gaps over 10 s or repeats)' if fillers else ''}"
                                f"  |  connections: {sum(len(k) for k in notes_by_tick.values())}\n")
-    if any(c.to is not None for c in chain):
-        built = sum(len(notes_by_tick[c.tick]) for c in chain if c.tick is not None)
-        output_text.insert(tk.END, f"Repeats: {len(chain) - straight} more delays ({straight} -> {len(chain)}), "
-                                   f"{sum(len(k) for k in notes_by_tick.values()) - built} fewer note connections. "
+    if len(chain) < straight:
+        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
                                    "The chain is not one straight line: connect these by hand or run Fix on each:\n")
-        for i, cell in enumerate(chain):
-            if cell.to is not None:
-                output_text.insert(tk.END, f"  delay {i + 1} -> {' and '.join(str(j + 1) for j in cell.to) or 'nothing'}\n")
+        for line in _link_lines():
+            output_text.insert(tk.END, f"  {line}\n")
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
     if skipped:
         output_text.insert(tk.END, f"Skipped {skipped} note(s) outside F#0..F#24\n")
@@ -385,6 +382,34 @@ def load_song(file_path):
     refresh_colour_window()  # the delay times listed there are the new song's
     save_all()
 
+def _numbers(cells):
+    """'2 and 15-24': delay numbers of these cells, runs of consecutive ones as a range."""
+    parts, cells = [], sorted(cells)
+    while cells:
+        end = 0
+        while end + 1 < len(cells) and cells[end + 1] == cells[end] + 1:
+            end += 1
+        parts.append(str(cells[0] + 1) if end == 0 else f"{cells[0] + 1}-{cells[end] + 1}")
+        cells = cells[end + 1:]
+    return " and ".join(parts)
+
+def _link_lines():
+    """Where the plan's links differ from a straight line: delays that start more than the next one, and the runs of
+    delays that start nothing (the end of the main line and the repeated phrases)."""
+    lines, i = [], 0
+    while i < len(chain):
+        cell = chain[i]
+        if cell.to == ():
+            end = i
+            while end + 1 < len(chain) and chain[end + 1].to == ():
+                end += 1
+            lines.append(f"delay {_numbers(range(i, end + 1))} -> nothing")
+            i = end
+        elif cell.to is not None:
+            lines.append(f"delay {i + 1} -> {_numbers(cell.to)}")
+        i += 1
+    return lines
+
 def show_table():
     """Every delay cell with its time and notes (for checking by hand)."""
     if not chain:
@@ -394,7 +419,7 @@ def show_table():
     for i, cell in enumerate(chain):
         names = ", ".join(timing.note_name(k) for k in notes_by_tick.get(cell.tick, []))
         tick = "-" if cell.tick is None else str(cell.tick)
-        link = "" if cell.to is None else f"  -> {', '.join(str(j + 1) for j in cell.to) or 'nothing'}"
+        link = "" if cell.to is None else f"  -> {_numbers(cell.to) or 'nothing'}"
         lines.append(f"{i + 1:5d} | {tick:>4} | {cell.value_cs / 100:8.2f} | {names or '<empty>'}{link}")
     output_text.insert(tk.END, "\n".join(lines) + "\n")
     output_text.see(tk.END)

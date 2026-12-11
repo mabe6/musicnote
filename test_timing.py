@@ -194,6 +194,8 @@ class CellTimesTest(unittest.TestCase):
 
 P = [33, 34, 35, 36, 37]   # a phrase of 5 ticks
 Q = [40, 41, 42, 43, 44]
+R = [45, 46, 47, 48, 49]
+S = [50, 51, 52, 53, 54]
 
 
 def song(*parts, tempo=10.0):
@@ -204,30 +206,8 @@ def song(*parts, tempo=10.0):
 
 
 class FoldRepeatsTest(unittest.TestCase):
-    def test_a_song_without_repeats_stays_a_straight_chain(self):
-        notes, chain = song([50], P, Q)
-        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
-        self.assertEqual(timing.chain_edges(chain), [(i, i + 1) for i in range(len(chain) - 1)])
-
-    def test_a_repeated_phrase_is_built_once_and_started_from_both_places(self):
-        notes, chain = song([50], P, Q, P, [51])
-        folded = timing.fold_repeats(chain, notes, 5)
-        # main line: start, the phrase's delays without notes, Q, the phrase's delays without notes, last note;
-        # then the phrase itself with its notes
-        self.assertEqual([(c.value_cs, c.tick) for c in folded],
-                         [(10, 0)] + [(10, None)] * 5 + [(10, t) for t in range(6, 11)] + [(10, None)] * 5
-                         + [(10, 16)] + [(10, t) for t in range(1, 6)])
-        self.assertEqual(timing.chain_edges(folded),
-                         [(0, 1), (0, 17)] + [(i, i + 1) for i in range(1, 10)] + [(10, 11), (10, 17)]
-                         + [(i, i + 1) for i in range(11, 16)] + [(i, i + 1) for i in range(17, 21)])
-
-    def test_the_main_line_keeps_every_delay_of_the_straight_chain(self):
-        # the signal passes as many delays on the main line as in the straight chain and as in the phrase, so the game's
-        # per-delay overhead is the same on both and nothing has to be added or measured
-        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # the phrase is 15 s: no pause could hold it
-        folded = timing.fold_repeats(chain, notes, 5)
-        self.assertEqual([c.value_cs for c in folded[:len(chain)]], [c.value_cs for c in chain])
-        self.assertTrue(all(timing.DELAY_MIN_CS <= c.value_cs <= timing.DELAY_MAX_CS for c in folded))
+    """A repeated phrase is built once as a star: every note of it has its own delay, fired by the delay before the phrase,
+    with the time from the phrase's start. The main line waits for the phrase on ONE delay of the phrase's whole time."""
 
     def hop_times(self, chain, hop_cs):
         """Game seconds when every cell plays if each delay the signal passes also costs hop_cs (the game's overhead)."""
@@ -244,41 +224,74 @@ class FoldRepeatsTest(unittest.TestCase):
                     todo.append(j)
         return times
 
-    def test_every_note_plays_at_the_straight_chains_second_whatever_the_game_adds_to_a_delay(self):
-        notes, chain = song([50], P, Q, P, [51])
+    def test_a_song_without_repeats_stays_a_straight_chain(self):
+        notes, chain = song([50], P, Q)
+        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
+        self.assertEqual(timing.chain_edges(chain), [(i, i + 1) for i in range(len(chain) - 1)])
+
+    def test_a_repeated_phrase_is_built_once_as_a_star_and_waited_for_on_one_delay(self):
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
+        folded = timing.fold_repeats(chain, notes, 5)
+        main = [(c.value_cs, c.tick) for c in folded[:len(folded) - 5]]
+        self.assertEqual(main[:2], [(50, 0), (250, None)])          # start, then ONE delay for the phrase's 2.5 s
+        self.assertEqual(sum(c.value_cs for c in folded[:len(folded) - 5]), sum(c.value_cs for c in chain))
+        self.assertEqual([(c.value_cs, c.tick) for c in folded[-5:]],
+                         [(50 * n, t) for n, t in zip(range(1, 6), range(1, 6))])    # offsets from the phrase's start
+        self.assertTrue(all(c.to == () for c in folded[-5:]))
+        first = len(folded) - 5
+        self.assertEqual(folded[0].to, (1, *range(first, first + 5)))
+        self.assertEqual(len(folded), len(chain) - 10 + 2 + 5)
+
+    def test_every_note_of_the_phrase_and_of_the_rest_plays_at_the_straight_chains_second(self):
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
+        folded = timing.fold_repeats(chain, notes, 5)
+        flat = dict(zip((c.tick for c in chain), timing.cell_times(chain)))
+        for cell, seconds in zip(folded, timing.cell_times(folded)):
+            if cell.tick is not None:
+                self.assertAlmostEqual(seconds, flat[cell.tick])
+        self.assertAlmostEqual(timing.cell_times(folded)[len(folded) - 5 - 1], flat[max(flat)])   # the last main note
+
+    def test_the_pause_ends_exactly_with_the_last_note_of_the_phrase_whatever_the_game_adds_to_a_delay(self):
+        # both are ONE delay of the same value fired at the same moment, so the main line continues with the phrase's end
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         folded = timing.fold_repeats(chain, notes, 5)
         for overhead in (0, 1, 7):
-            flat = dict(zip((c.tick for c in chain), self.hop_times(chain, overhead)))
-            for cell, t in zip(folded, self.hop_times(folded, overhead)):
-                if cell.tick is not None:
-                    self.assertEqual(t, flat[cell.tick], overhead)   # the phrase: its first play
-        self.assertEqual(self.hop_times(folded, 3)[16], self.hop_times(chain, 3)[16])  # the last note, after both phrases
+            times = self.hop_times(folded, overhead)
+            self.assertEqual(times[1], times[len(folded) - 1], overhead)   # pause = the phrase's last note delay
+            # and the gap after the phrase is the next delay's own value plus its own overhead
+            self.assertEqual(times[2] - times[1], folded[2].value_cs + overhead)
 
     def test_the_notes_of_the_second_play_are_not_connected_again(self):
-        notes, chain = song([50], P, Q, P, [51])
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         folded = timing.fold_repeats(chain, notes, 5)
         built = sorted(t for b in timing.plan_batches(folded, notes) for c in b.cells for t in [folded[c].tick])
         self.assertEqual(built, sorted(set(built)))
-        self.assertFalse(set(range(11, 16)) & set(built))
+        self.assertFalse(set(range(21, 26)) & set(built))
 
-    def test_back_to_back_repeats_start_the_phrase_from_the_delay_before_each(self):
-        notes, chain = song([50], P, P, P, [51])
+    def test_a_phrase_played_again_before_its_delays_are_free_again_is_not_folded_there(self):
+        # a delay is busy for its value after it fires, so the next play must start 2 x the phrase's time later
+        notes, chain = song([50], P, P, P, [51], tempo=2.0)   # 2.5 s phrases back to back
         folded = timing.fold_repeats(chain, notes, 5)
-        self.assertEqual([i for i, j in timing.chain_edges(folded) if j == 17], [0, 5, 10])
+        self.assertEqual(sum(c.tick is None for c in folded), 2)   # the first and third play are far enough apart: 5 s
+        self.assertEqual([c.tick for c in folded[2:7]], list(range(6, 11)))   # the middle one stays a plain chain
+
+    def test_a_phrase_longer_than_the_longest_delay_stays(self):
+        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # 15 s
+        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
 
     def test_a_phrase_at_the_very_start_has_nothing_to_start_it_and_stays(self):
-        notes, chain = song(P, Q, P, [51])
-        folded = timing.fold_repeats(chain, notes, 5)
-        self.assertEqual(folded, chain)
+        notes, chain = song(P, Q, R, S, P, [51], tempo=2.0)
+        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
 
     def test_phrases_shorter_than_the_minimum_stay_as_they_are(self):
-        notes, chain = song([50], P, Q, P, [51])
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         self.assertEqual(timing.fold_repeats(chain, notes, 6), chain)
 
-    def test_the_end_of_the_main_line_and_of_the_phrase_link_to_nothing(self):
-        notes, chain = song([50], P, Q, P, [51])
+    def test_the_end_of_the_main_line_links_to_nothing_and_every_delay_is_in_the_game_range(self):
+        notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         folded = timing.fold_repeats(chain, notes, 5)
-        self.assertEqual((folded[16].to, folded[21].to), ((), ()))
+        self.assertEqual(folded[len(folded) - 6].to, ())
+        self.assertTrue(all(timing.DELAY_MIN_CS <= c.value_cs <= timing.DELAY_MAX_CS for c in folded))
 
 class AbsoluteCoordinateTest(unittest.TestCase):
     def test_windows_maps_it_back_to_exactly_the_same_pixel(self):
