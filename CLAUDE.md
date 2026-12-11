@@ -260,7 +260,8 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   odejmowania narzutu w plan_chain, commit cd70184, wycofana; użytkownik: zwykły łańcuch "brzmi idealnie", bo to równomierne
   spowolnienie). (2) naprawione strukturą, nie stałą: patrz "Powtórzenia" (gwiazda). Poprzednie podejścia: przerwa + (n-1) x hop
   (ec60417), przerwa z tyloma delayami co fragment (9059ae2, +132 delaye).
-  Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona: wymagałaby zmiany czasów piosenki.- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
+  Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona: wymagałaby zmiany czasów piosenki.
+- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
   słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).
 
