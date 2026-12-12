@@ -222,13 +222,15 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   przed wystąpieniem. Na linii głównej każde wystąpienie to JEDEN delay o czasie całego fragmentu. Ten delay i delay ostatniej
   nuty fragmentu mają tę samą wartość i startują razem, więc kończą się razem w KAŻDYM modelu narzutu gry (ok. 3 ms na delay),
   a każda nuta ma narzut jednego delaya: nic nie trzeba dodawać ani mierzyć. Czasy nut jak w prostym łańcuchu (cell_times,
-  test_timing.FoldRepeatsTest). Opiera się na faktach: kilka wejść = LUB, delay → delay w dowolną stronę, jeden delay odpala wiele.- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
+  test_timing.FoldRepeatsTest). Opiera się na faktach: kilka wejść = LUB, delay → delay w dowolną stronę, jeden delay odpala wiele.
+- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
   skrót kroczący), timing.fold_repeats, Cell.to (numery odpalanych delayów; None = następny w siatce, () = nic),
   timing.chain_edges (jedyne źródło połączeń delay → delay; używa go Fix), cell_times idzie po połączeniach.
   Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Warunki składania: fragment trwa najwyżej
   DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu; dłuższe zostają zwykłymi komórkami) i kolejne zagranie zaczyna
   się najwcześniej po 2 x czas fragmentu od poprzedniego (ZAŁOŻENIE: delay jest zajęty przez swoją wartość po odpaleniu, więc
-  wcześniejsze zagranie zgubiłoby nuty; bliższe zagranie zostaje zwykłymi komórkami; nie sprawdzone w grze).- GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
+  wcześniejsze zagranie zgubiłoby nuty; bliższe zagranie zostaje zwykłymi komórkami; nie sprawdzone w grze).
+- GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
   Po wczytaniu raport wypisuje "delay N -> a and b" dla każdej komórki, której łącza różnią się od prostej linii
   (tabela też). Użytkownik stawia łańcuch jak zawsze po kolei, a potem uruchamia Fix na wypisanych delayach (Fix łączy
   dokładnie krawędzie planu, więc usuwa też błędne łącze przez przerwę w linii) albo łączy je ręcznie.
@@ -236,7 +238,8 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   przerw), 1735 połączeń z nutami zamiast 1924; różnych wartości delayów 14 -> 43 (offsety fragmentów: więcej grup w Set Delays
   i więcej kolorów w Paint Delays). Raport: "delay 151 -> 152 and 642-660", ..., "delay 641-710 -> nothing" (fragmenty nie
   łączą się ze sobą ani z niczym dalej; Fix tylko na 6 delayach startujących). Cel użytkownika: MNIEJ delayów i dokładnie
-  1:1; wersje z tyloma samymi delayami (842, commit 9059ae2) i z 3 ms (710, ec60417) odrzucone, gwiazda daje oba.- Przygotowanie w grze 2026-12-09 (repeat_test.nbs, 20 delayów w pierwszym rzędzie istniejącej siatki, rozstaw 48 x 17):
+  1:1; wersje z tyloma samymi delayami (842, commit 9059ae2) i z 3 ms (710, ec60417) odrzucone, gwiazda daje oba.
+- Przygotowanie w grze 2026-12-09 (repeat_test.nbs, 20 delayów w pierwszym rzędzie istniejącej siatki, rozstaw 48 x 17):
   Make Song 14 s (18 połączeń z nutami, 4 kroki), Fix na 10, 20, 2, 7 (po 6 lub 10 klików), Set Delays 15 s (0,25 s na
   18 delayach, 2,50 s na 2). Sprawdzone zaznaczeniem narzędziem 4 (podświetlenie sąsiadów): delay 11 łączy się z 2, 7 i 12
   (nie z 10); delay 10 tylko z 9 (nie z 11); delay 20 tylko z 19 (nie z 21). Fix z dodatkowym łączem działa.
@@ -261,8 +264,10 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   spowolnienie). (2) naprawione strukturą, nie stałą: patrz "Powtórzenia" (gwiazda). Poprzednie podejścia: przerwa + (n-1) x hop
   (ec60417), przerwa z tyloma delayami co fragment (9059ae2, +132 delaye).
   Kompresja wartości (jeden czas na odstęp, bez wariantów 0,10/0,11) odrzucona: wymagałaby zmiany czasów piosenki.
-- NIE sprawdzone w grze: czy fragment gra drugi raz bez przeładowania gry i w tej samej sekundzie (sprawdzi użytkownik na
-  słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
+- Test w grze 2026-12-11 (gwiazda, 710 delayów): po naprawie dwóch delayów użytkownik przesłuchał: "wygląda na to, że działa".
+  Set Delays zgubił wtedy 2 z 710 kliknięć (delaye 623 i 625 zostały z 0,11 zamiast 0,22; słychać było brak przerwy).
+  Makro tego nie wykrywa; znalezione odczytem pola "Delay time" każdego delaya (tylko w moim teście).
+- NIE zmierzone: czasy nut w grze w układzie gwiazdy (tylko ocena na słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).
 
 ## Plan (każdy krok: test → poprawka)
