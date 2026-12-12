@@ -1,64 +1,74 @@
-How to use:
-Tutorial:" https://www.youtube.com/watch?v=kC2M0NdMaAI "                   
+# Music macro v3.0
 
-Tutorial by https://www.youtube.com/@cookieistheb3st 
+A Windows macro that builds songs from `.nbs` files in Roblox **Build A Boat For Treasure**: it links the note blocks to your delays, sets every delay time and can paint the delays by time.
 
-You can find songs at https://onlinesequencer.net/sequences?sort=2&search=piano
+**Download:** get the `.exe` from [Releases](https://github.com/mabe6/musicnote/releases).
 
-Ask me if needed something
-My discord
-mabe5514
+The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookieistheb3st](https://www.youtube.com/@cookieistheb3st) shows an earlier version, so the buttons and keys differ.
 
-Dot — size in pixels of the red dots drawn on the overlay grid
+## Keys
 
-Note→note (ms) — how long to wait between clicking each note button in game, also used before clicking the delay block
+| Key | What it does |
+|-----|--------------|
+| F5 | Save the point under the mouse |
+| F6 | Start the selected job, pause, resume |
+| F7 | Stop immediately (or cancel the selected job) |
+| F8 | Show / hide the saved points |
 
-Base→delay (ms) — base wait time after clicking a delay block, gives the game server time to register all note connections
+## Before you start
 
-+ms/note — extra wait added per note in that tick on top of the base delay (more notes = more server load = longer wait needed)
+- Turn **Shift Lock Switch off** in Roblox settings.
+- Point the camera straight down so that all delays and note blocks are visible, then don't move it.
+- Don't move or resize the Roblox window after you save the points.
 
-Tempo wait (s) — how long to wait after switching to the delay tool (slot 6) before starting to click delay blocks
+## How to use
 
-Wiggle px — radius in pixels of the circular mouse movement done before each click (needed for roblox to detect the mouse)
+1. **Load NBS.** The log shows how many delays you need and which notes the song uses.
+2. **Place the delays** in a rectangular grid and chain them left to right, row by row. Connect your start button to delay 1.
+3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note.
+4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block. The line at the top of the window says what comes next.
+5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off.
+6. **Make Song** (tool 4) → press F6 in Roblox.
+7. **Set Delays** (tool 6) → press F6.
+8. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
 
-Wiggle cnt — how many steps the circular wiggle makes (more = smoother circle)
+Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
-Skew X / Skew Y — fine-tunes the overlay grid alignment horizontally/vertically if the dots don't line up perfectly with the in-game grid
+## Options
 
-Tempo round Down/Up — when a delay value doesn't fit exactly into the game's 0.01s steps, round it down (slightly faster) or up (slightly longer)
+- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay**.
+- **Colours...:** change the colour of any delay time.
+- **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
+- **Always on top**, **Save log file**.
+- **Advanced options:** waits, **start at delay N**, **Fix delay** (rebuilds one delay's links), **Clear Song** (unbinds all notes, the delays stay), **Show delay table**.
 
-Cols / Rows — manually override how many columns/rows the delay grid
+Points and settings are saved automatically in `%APPDATA%\BABFT Music Macro` (the log file is there too).
 
-Capture Tempo UI — records where the delay value input box is on screen so the macro can type values into it
+## If something goes wrong
 
-Minimize on play — hides the macro window when playback starts so it's not in the way
+- The macro stops if Roblox loses focus, the window moves or Shift Lock is on. Fix it, check the log and press F6 again to continue. If you use "Press tool key", put the tool away first.
+- **A pause is missing in the song:** Set Delays can rarely miss a click and does not notice it. Check that delay's time in game.
+- **A note is missing or wrong:** type the delay number in **Fix delay** and press F6.
+- The game adds about 3 ms to every delay, so long songs play slightly slower.
 
--use f6 to select, f7 to stop
+## Songs
 
-other stuff if u dont get that
+The macro reads `.nbs` files ([Note Block Studio](https://noteblock.studio)). Only notes from F#0 to F#24 are played; instruments are ignored and tempo changes work.
 
--top left and bottom right are there so you can select your place where you set a grid of delays top left and bottom right make sure you make them into square grid or rectangle grid not someting else. (yes u still need to --select bottom right just like if u wouldnt have few delays doesnt mean u dont have to select it as a square/rectangle!!!)
+You can find songs at [Online Sequencer](https://onlinesequencer.net/sequences?sort=2&search=piano): download the MIDI, import it in Note Block Studio and save as `.nbs`.
 
--Cols-columns and Rows are set by you after you place enough delays in a grid anyway , type in it how many columns and rows your grid has of delays and click apply grid
+## Run from source
 
--base to delay adds time in ms always when going from note to delay
+```powershell
+py -m pip install pynbs keyboard
+```
 
--+ms/note for each note selected add that much time to wait after clicking the delay helps in laggy servers
+```powershell
+py musicnote.py
+```
 
--note to note wait before selecting another note 
+Tests: `py -m unittest discover`
 
--dots is size of dots 
+## Help
 
--tempo wait it waits this much time before pasting the "delays set time", in short the tool screwdriver need time to expand and "tempo wait" does that
-
--wiggle px it is the range at which ur mouse will move around the delay try not to change it
-
--wiggle count of how many times it will repeat wiggle px move (this setting impacts the time of making a song or setting delays the most of them all)
-
--skew x,y helps alling the dots which is needed to guide where macro has to click also turn show grid on
-
--Capture tempo ui is the screwdriver gui for delays time set i mean the place where you type in the time of the delays with you set with f6 as everyother note
-
--tempo round is when time is = .055 is decides to set is up to .06 or down .05 makes the song a bit slower/faster
-
--remember to turn shift lock OFF while using it
+Ask me on Discord: **mabe5514**
