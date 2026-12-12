@@ -1493,7 +1493,7 @@ def toggle_run(window):
 # ---------------- GUI ----------------
 enable_dpi_awareness()
 root = tk.Tk()
-root.title("Music macro v2.1")
+root.title("Music macro v3.0")
 
 def _box(title):
     """A titled group of the window."""
@@ -1517,7 +1517,7 @@ rows_var = tk.StringVar()
 skew_x_var = tk.DoubleVar(value=0.0)
 skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
-open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 4 / 6
+open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 3 / 4 / 6
 repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
@@ -1582,7 +1582,7 @@ make_song_btn, set_delays_btn, paint_btn = buttons
 tk.Button(run_box, text="Colours...", command=show_colours).grid(row=3, column=2, padx=2, sticky="w")
 button_bg = make_song_btn.cget("bg")
 
-output_text = scrolledtext.ScrolledText(root, width=90, height=8)
+output_text = scrolledtext.ScrolledText(root, width=90, height=8, wrap="word")
 output_text.pack(fill="both", expand=True, padx=6, pady=4)
 
 # Points: the two grid corners, the grid size, and one button per note
@@ -1618,7 +1618,7 @@ reset_notes_btn.grid(row=3, column=4, columnspan=3, sticky="ew", padx=3, pady=1)
 settings_box = _box("Settings")
 options_row = _row(settings_box)
 _spin(options_row, "Lowest FPS in game", expected_fps_var, 240, 5, from_=5, width=5)
-tk.Checkbutton(options_row, text="Press tool key (4 / 6) at start", variable=open_tool_var).pack(side="left", padx=(12, 0))
+tk.Checkbutton(options_row, text="Press tool key (3 / 4 / 6) at start", variable=open_tool_var).pack(side="left", padx=(12, 0))
 tk.Checkbutton(options_row, text="Always on top", variable=always_on_top_var,
                command=set_always_on_top).pack(side="left", padx=(8, 0))
 tk.Checkbutton(options_row, text="Save log file", variable=log_enabled_var).pack(side="left", padx=(8, 0))

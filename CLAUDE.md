@@ -211,7 +211,7 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   Paint Delays z postępem, "Colours...", w Advanced pola "start at delay"), log, ramka "Points" (rogi, Columns / Rows /
   Skew, "Show Points", nuty z ✕), "Settings", w Advanced ramki: czekanie po nucie, Set Delays (narzędzie 6), Repair
   (Delay no. + "Fix delay", "Clear Song", "Show delay table"). Nazwy zmienione na opisowe (np. "Lowest FPS in game",
-  "Press tool key (4 / 6) at start", "Wait for the tool window (ms)"); nazwy zmiennych kodu bez zmian.
+  "Press tool key (3 / 4 / 6) at start", "Wait for the tool window (ms)"); nazwy zmiennych kodu bez zmian.
 - Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
   zwykłe okno otwarte później (zgłoszenie użytkownika).
 
