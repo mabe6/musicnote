@@ -916,6 +916,7 @@ class MacroTest(unittest.TestCase):
         text = self.output()
         self.assertEqual(len(musicnote.chain), 24)
         self.assertIn("Delay blocks needed: 24", text)
+        self.assertIn("connections: 22\n", text)  # 32 notes, the second play's 10 are not connected again
         self.assertIn("Repeats: 8 delays saved (32 -> 24)", text)
         for line in ("delay 1 -> 2 and 15-24", "delay 12 -> 13 and 15-24", "delay 14-24 -> nothing"):
             self.assertIn(line, text)

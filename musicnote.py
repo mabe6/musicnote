@@ -362,7 +362,7 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Loaded: {song_name}  |  tempo {tempo:g} t/s, {len(tempo_changes)} tempo change(s)\n")
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
                                f"{f' ({fillers} empty, for gaps over 10 s or repeats)' if fillers else ''}"
-                               f"  |  connections: {sum(len(k) for k in notes_by_tick.values())}\n")
+                               f"  |  connections: {sum(len(b.cells) for b in timing.plan_batches(chain, notes_by_tick))}\n")
     if len(chain) < straight:
         output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
                                    "The chain is not one straight line: connect these by hand or run Fix on each:\n")
