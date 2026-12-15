@@ -79,8 +79,9 @@ class FakeOverlay:
         self.visible = False
         self.place = None
 
-    def show(self, x, y, width, height):
+    def show(self, x, y, width, height, clickable=False):
         self.visible, self.place = True, (x, y, width, height)
+        self.clickable = clickable
 
     def hide(self):
         self.visible = False
@@ -118,6 +119,7 @@ class MacroTest(unittest.TestCase):
         musicnote.colour_choice.clear()
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
+        musicnote.edit_dots_var.set(False)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -523,6 +525,47 @@ class MacroTest(unittest.TestCase):
         state, _ = checkpoint.load_state(musicnote.STATE_PATH)
         self.assertNotIn("F#0", state["notes"])
         self.assertEqual(str(musicnote.clear_buttons["F#0"].cget("state")), "disabled")
+
+    # ---- moving a single red dot by hand ----
+    def drag(self, start, end):
+        musicnote._dot_press(types.SimpleNamespace(x_root=start[0], y_root=start[1]))
+        musicnote._dot_release(types.SimpleNamespace(x_root=end[0], y_root=end[1]))
+
+    def test_a_dragged_dot_moves_only_that_delay_and_stays_after_a_restart(self):
+        self.drag((251, 151), (262, 140))
+        moved = [CELLS[0], (262, 140), CELLS[2]]
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], moved)
+        musicnote.clear_points()
+        musicnote.restore_state()
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], moved)
+
+    def test_dragging_away_from_every_dot_changes_nothing(self):
+        self.drag((200, 180), (10, 10))
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_new_corners_or_grid_size_forget_the_moved_dots(self):
+        for change in (lambda: (musicnote.set_target(("corner", "top_left")),
+                                musicnote.capture_point((100, 100), (1, "Notepad"))),
+                       lambda: musicnote.cols_var.set("3")):
+            self.drag((250, 150), (262, 140))
+            change()
+            self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_damaged_moved_dots_do_not_cost_the_saved_points(self):
+        musicnote.save_all()
+        state, _ = checkpoint.load_state(musicnote.STATE_PATH)
+        state["settings"]["moved_dots"] = {"1": "nonsense"}
+        checkpoint.save_state(musicnote.STATE_PATH, state)
+        musicnote.restore_state()
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_the_checkbox_shows_clickable_dots_and_a_run_makes_them_click_through_again(self):
+        musicnote.edit_dots_btn.invoke()
+        overlay = musicnote.points_overlay
+        self.assertTrue(overlay.visible and overlay.clickable)
+        self.press_f6()
+        self.assertFalse(musicnote.edit_dots_var.get())
+        self.assertFalse(overlay.clickable)
 
     # ---- what the player sees ----
     def test_f8_shows_cells_and_named_note_points(self):
