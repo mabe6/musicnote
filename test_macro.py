@@ -58,6 +58,7 @@ class FakeCanvas:
     def __init__(self):
         self.items = []
         self.fills = {}  # tag -> colour of the dot drawn with it
+        self.radii = {}  # tag -> its radius
 
     def delete(self, *_):
         self.items = []
@@ -73,6 +74,7 @@ class FakeCanvas:
         self.items.append(("oval", (x1 + x2) / 2, (y1 + y2) / 2))
         if "tags" in options:
             self.fills[options["tags"]] = options["fill"]
+            self.radii[options["tags"]] = (x2 - x1) / 2
 
     def create_text(self, x, y, **options):
         self.items.append(("text", options["text"]))
@@ -130,6 +132,7 @@ class MacroTest(unittest.TestCase):
         musicnote.open_tool_var.set(False)
         musicnote.repeat_var.set(False)
         musicnote.edit_dots_var.set(False)
+        musicnote.dot_size_var.set(2)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -556,6 +559,14 @@ class MacroTest(unittest.TestCase):
         self.assertEqual((fills()["dot0"], fills()["dot1"]), ("red", "lime"))
         musicnote._dot_release(types.SimpleNamespace(x_root=262, y_root=140))
         self.assertEqual(fills()["dot1"], "red")
+
+    def test_the_dot_size_is_the_players_also_while_moving_them(self):
+        musicnote.edit_dots_btn.invoke()
+        self.assertEqual(musicnote.points_overlay.canvas.radii["dot0"], 2)
+        musicnote.dot_size_var.set(4)
+        self.assertEqual(musicnote.points_overlay.canvas.radii["dot0"], 4)
+        musicnote.save_all()
+        self.assertEqual(checkpoint.load_state(musicnote.STATE_PATH)[0]["settings"]["dot_size"], 4)
 
     def test_dragging_away_from_every_dot_changes_nothing(self):
         self.drag((200, 180), (10, 10))
