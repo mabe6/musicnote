@@ -27,7 +27,7 @@ The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookie
 2. **Place the delays** in a rectangular grid and chain them left to right, row by row. Connect your start button to delay 1.
 3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note.
 4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block. The line at the top of the window says what comes next.
-5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off.
+5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off. If single dots still miss their blocks, tick **Move red dots with the mouse** and drag each one onto its delay block (setting a corner again puts all dots back).
 6. **Make Song** (tool 4) → press F6 in Roblox.
 7. **Set Delays** (tool 6) → press F6.
 8. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.

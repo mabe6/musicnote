@@ -215,6 +215,11 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
   zwykłe okno otwarte później (zgłoszenie użytkownika).
 
+- "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
+  narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
+  settings["moved_dots"]). Start biegu odznacza (inaczej kropki łapałyby kliki makra); ustawienie rogu lub zmiana
+  Columns / Rows kasuje przesunięcia. NIE sprawdzone z grą pod spodem.
+
 ## Powtórzenia ("Repeats", 2026-12-09)
 - Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
   Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej) jako GWIAZDA (od 2026-12-11): każda

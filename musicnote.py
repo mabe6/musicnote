@@ -80,7 +80,11 @@ JOB_TITLES = {"build": "Make Song", "delays": "Set Delays", "paint": "Paint Dela
 notes_by_tick = {}      # tick -> list of NBS keys (only 33..57, no Tempo Changer)
 grid_problem = None     # why the dots can't be placed
 tick_positions = None   # screen position of every delay cell, or None
-DOT_R = 2               # overlay dot radius, px
+GRAB_PX = 8             # how close to a dot a press must be
+# delay cell index -> (dx, dy) from its computed grid spot, set by dragging the dot
+# shortcut: kept by delay number; with Columns empty a song of another length moves the grid under them
+dot_moves = {}
+grabbed_dot = None      # cell index under the pressed mouse button
 
 # ---------------- Saved state and optional log file (as the painter: under %APPDATA%) ----------------
 DATA_DIR = os.environ.get("MUSICNOTE_DATA") or os.path.join(
@@ -313,6 +317,9 @@ def update_mapping():
         grid_problem = str(e)
         return
 
+    for i, (dx, dy) in dot_moves.items():
+        if i < len(positions):
+            positions[i] = (positions[i][0] + dx, positions[i][1] + dy)
     tick_positions = positions
 
 # ---------------- NBS loader ----------------
@@ -482,6 +489,7 @@ def clear_point(what):
     kind, name = what
     if kind == "corner":
         delay_grid[name] = None
+        forget_moved_dots()
     else:
         note_positions[name] = []
     target = None
@@ -551,6 +559,7 @@ def capture_point(position, window):
                 target = None
     else:
         delay_grid[name] = position
+        forget_moved_dots()
         target = None
     points_changed()
     following = target or next_missing()
@@ -564,6 +573,7 @@ def clear_points():
         delay_grid[corner] = None
     for note in NOTE_NAMES:
         note_positions[note] = []
+    dot_moves.clear()
     target = None
     saved["window_bounds"] = None
 
@@ -825,7 +835,8 @@ def _saved_vars():
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
-            "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var}
+            "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
+            "dot_size": dot_size_var}
 
 def schedule_save(*_):
     """A setting changed: save it shortly (as the painter, not only at the next run or close)."""
@@ -842,7 +853,8 @@ def flush_save():
 
 def save_all():
     """Write points, settings and progress to state.json (Tk thread)."""
-    settings = {"paint_colours": {str(time): list(cell) for time, cell in colour_choice.items()}}
+    settings = {"paint_colours": {str(time): list(cell) for time, cell in colour_choice.items()},
+                "moved_dots": {str(i): list(move) for i, move in dot_moves.items()}}
     for name, var in _saved_vars().items():
         try:
             settings[name] = var.get()
@@ -892,6 +904,11 @@ def restore_state():
     colour_choice.clear()
     if valid_colour_choice(saved_colours):
         colour_choice.update({int(time): tuple(cell) for time, cell in saved_colours.items()})
+    try:  # after cols / rows: setting those forgets the moved dots
+        dot_moves.update({int(i): (int(dx), int(dy))
+                          for i, (dx, dy) in saved["settings"].get("moved_dots", {}).items()})
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        pass  # damaged: the dots stay on the grid
     set_always_on_top()
     show_advanced()
     if saved["song_path"]:
@@ -904,6 +921,9 @@ def restore_state():
              "connected grid REMOVES connections.\n")
 
 # ---------------- Overlay ----------------
+def dot_radius():
+    return min(max(int(_number(dot_size_var)) or 2, 1), 10)  # half typed -> 2
+
 def draw_points():
     """F8: every delay dot and every captured point with its name, over the game."""
     if not overlay_shown:
@@ -927,15 +947,62 @@ def draw_points():
 
     canvas = points_overlay.canvas
     canvas.delete("all")
-    for x, y in dots:
-        canvas.create_oval(x - left - DOT_R, y - top - DOT_R, x - left + DOT_R, y - top + DOT_R,
-                           fill="red", outline="")
+    editing = edit_dots_var.get()
+    r = dot_radius()
+    for i, (x, y) in enumerate(dots):
+        canvas.create_oval(x - left - r, y - top - r, x - left + r, y - top + r, fill="red", outline="",
+                           tags=f"dot{i}")
     for x, y, label, colour in marks:
         canvas.create_oval(x - left - 4, y - top - 4, x - left + 4, y - top + 4, outline=colour, width=2)
         for dx, fill in ((1, "black"), (0, colour)):
             canvas.create_text(x - left + 6 + dx, y - top - 10 + dx, text=label, anchor="w", fill=fill,
                                font=("Segoe UI", 9, "bold"))
-    points_overlay.show(left, top, width, height)
+    points_overlay.show(left, top, width, height, clickable=editing)
+
+def forget_moved_dots():
+    if dot_moves:
+        _log(f"{len(dot_moves)} moved dot(s) put back on the grid.\n")
+        dot_moves.clear()
+
+def toggle_dot_editing():
+    """The checkbox: red dots can be dragged while it is ticked."""
+    if is_running:  # clickable dots would swallow the macro's own clicks
+        edit_dots_var.set(False)
+        _warn_if_run_active("move dots")
+        return
+    if edit_dots_var.get():
+        _log("Drag a red dot onto its delay block. Untick the box when you are done.\n")
+        if not overlay_shown:
+            toggle_overlay()
+            return
+    draw_points()
+
+def _dot_press(event):
+    global grabbed_dot
+    grabbed_dot = None
+    if tick_positions:  # events only come while the checkbox made the overlay clickable
+        def away(i):
+            return math.dist(tick_positions[i], (event.x_root, event.y_root))
+        nearest = min(range(len(tick_positions)), key=away)
+        if away(nearest) <= GRAB_PX:
+            grabbed_dot = nearest
+            points_overlay.canvas.itemconfig(f"dot{nearest}", fill="lime")  # brighter than the grass
+
+def _dot_drag(event):
+    if grabbed_dot is not None:
+        r = dot_radius()
+        points_overlay.canvas.coords(f"dot{grabbed_dot}", event.x - r, event.y - r, event.x + r, event.y + r)
+
+def _dot_release(event):
+    global grabbed_dot
+    i, grabbed_dot = grabbed_dot, None
+    if i is None or _warn_if_run_active("move dots"):
+        return
+    x, y = tick_positions[i]
+    dx, dy = dot_moves.get(i, (0, 0))
+    dot_moves[i] = (dx + round(event.x_root - x), dy + round(event.y_root - y))
+    points_changed()
+    _log(f"Moved the dot of delay {i + 1}.\n")
 
 def toggle_overlay():
     global overlay_shown
@@ -976,6 +1043,11 @@ def set_status(text, sticky=False):
     status_overlay.show(*_status_place(width, height), width, height)
     if not sticky:
         status_hide_id = root.after(STATUS_MS, status_overlay.hide)
+
+def on_grid_size_change(*_):
+    """Columns or Rows edited: another grid, so the dragged dots no longer belong to it."""
+    forget_moved_dots()
+    on_grid_change()
 
 def on_grid_change(*_):
     """Cols, Rows or Skew edited: move the dots at once and save."""
@@ -1476,6 +1548,8 @@ def toggle_run(window):
 
     dirty_ack = None
     is_running = True  # set here, so a second F6 pauses instead of starting twice
+    edit_dots_var.set(False)
+    draw_points()  # click-through again: clickable dots would swallow the macro's clicks
     stop_event.clear()
     pause_event.clear()
     save_all()
@@ -1652,7 +1726,21 @@ clear_btn.pack(side="left", padx=(8, 2))
 tk.Label(clear_row, text="unbinds every note from its delays (the delays stay)", fg="gray40").pack(side="left", padx=8)
 tk.Button(clear_row, text="Show delay table", command=show_table).pack(side="right", padx=4)
 
+edit_dots_var = tk.BooleanVar(value=False)  # not saved: every start is click-through
+edit_row = _row(points_box)
+edit_dots_btn = tk.Checkbutton(edit_row, text="Move red dots with the mouse", variable=edit_dots_var,
+                               command=toggle_dot_editing)
+edit_dots_btn.pack(side="left", padx=(8, 0))
+dot_size_var = tk.IntVar(value=2)  # radius of the red dots, px
+_spin(edit_row, "Dot size", dot_size_var, 10, 1, from_=1, width=3)
+tk.Label(edit_row, text="drag a dot onto its block; setting a corner again resets them",
+         fg="gray40").pack(side="left", padx=8)
+edit_row.pack_configure(before=frame_notes)
+
 points_overlay = Overlay(root)
+for _event, _handler in (("<ButtonPress-1>", _dot_press), ("<B1-Motion>", _dot_drag),
+                         ("<ButtonRelease-1>", _dot_release)):
+    points_overlay.canvas.bind(_event, _handler)
 status_overlay = Overlay(root)
 
 
@@ -1709,7 +1797,10 @@ keyboard.on_release_key("f6", _on_f6)
 keyboard.on_press_key("f7", _on_f7)
 keyboard.on_release_key("f8", _on_f8)
 
-for var in (cols_var, rows_var, skew_x_var, skew_y_var):
+for var in (cols_var, rows_var):
+    var.trace_add("write", on_grid_size_change)
+dot_size_var.trace_add("write", lambda *_: draw_points())
+for var in (skew_x_var, skew_y_var):
     var.trace_add("write", on_grid_change)
 for var in _saved_vars().values():
     var.trace_add("write", schedule_save)
