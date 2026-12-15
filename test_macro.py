@@ -57,12 +57,22 @@ class Now:
 class FakeCanvas:
     def __init__(self):
         self.items = []
+        self.fills = {}  # tag -> colour of the dot drawn with it
 
     def delete(self, *_):
         self.items = []
+        self.fills = {}
+
+    def itemconfig(self, tag, fill):
+        self.fills[tag] = fill
+
+    def coords(self, *_):
+        pass
 
     def create_oval(self, x1, y1, x2, y2, **options):
         self.items.append(("oval", (x1 + x2) / 2, (y1 + y2) / 2))
+        if "tags" in options:
+            self.fills[options["tags"]] = options["fill"]
 
     def create_text(self, x, y, **options):
         self.items.append(("text", options["text"]))
@@ -538,6 +548,14 @@ class MacroTest(unittest.TestCase):
         musicnote.clear_points()
         musicnote.restore_state()
         self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], moved)
+
+    def test_the_grabbed_dot_is_green_until_it_is_put_down(self):
+        musicnote.edit_dots_btn.invoke()
+        fills = lambda: musicnote.points_overlay.canvas.fills
+        musicnote._dot_press(types.SimpleNamespace(x_root=250, y_root=150))
+        self.assertEqual((fills()["dot0"], fills()["dot1"]), ("red", "lime"))
+        musicnote._dot_release(types.SimpleNamespace(x_root=262, y_root=140))
+        self.assertEqual(fills()["dot1"], "red")
 
     def test_dragging_away_from_every_dot_changes_nothing(self):
         self.drag((200, 180), (10, 10))

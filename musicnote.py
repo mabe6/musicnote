@@ -947,8 +947,9 @@ def draw_points():
     canvas.delete("all")
     editing = edit_dots_var.get()
     r = EDIT_DOT_R if editing else DOT_R
-    for x, y in dots:
-        canvas.create_oval(x - left - r, y - top - r, x - left + r, y - top + r, fill="red", outline="")
+    for i, (x, y) in enumerate(dots):
+        canvas.create_oval(x - left - r, y - top - r, x - left + r, y - top + r, fill="red", outline="",
+                           tags=f"dot{i}")
     for x, y, label, colour in marks:
         canvas.create_oval(x - left - 4, y - top - 4, x - left + 4, y - top + 4, outline=colour, width=2)
         for dx, fill in ((1, "black"), (0, colour)):
@@ -983,10 +984,11 @@ def _dot_press(event):
         nearest = min(range(len(tick_positions)), key=away)
         if away(nearest) <= GRAB_PX:
             grabbed_dot = nearest
+            points_overlay.canvas.itemconfig(f"dot{nearest}", fill="lime")  # brighter than the grass
 
 def _dot_drag(event):
-    if grabbed_dot is not None:  # "current" is the dot the button went down on
-        points_overlay.canvas.coords("current", event.x - EDIT_DOT_R, event.y - EDIT_DOT_R,
+    if grabbed_dot is not None:
+        points_overlay.canvas.coords(f"dot{grabbed_dot}", event.x - EDIT_DOT_R, event.y - EDIT_DOT_R,
                                      event.x + EDIT_DOT_R, event.y + EDIT_DOT_R)
 
 def _dot_release(event):
