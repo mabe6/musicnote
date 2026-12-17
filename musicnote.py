@@ -77,7 +77,8 @@ STATUS_MS = 15000       # a message that is not about a running job goes away af
 target_slots = []       # captures of the picked note the next F5s will set
 JOB_TITLES = {"build": "Make Song", "delays": "Set Delays", "paint": "Paint Delays", "fix": "Fix delay",
               "clear": "Clear Song"}
-notes_by_tick = {}      # tick -> list of NBS keys (only 33..57, no Tempo Changer)
+# tick -> NBS keys 33..57 (note blocks) and names of game items ("door wooden F#12"); a jet alone under (tick, n)
+notes_by_tick = {}
 grid_problem = None     # why the dots can't be placed
 tick_positions = None   # screen position of every delay cell, or None
 GRAB_PX = 8             # how close to a dot a press must be
@@ -266,7 +267,7 @@ def compute_best_columns(width, height, ticks):
 # ---------------- Required counts ----------------
 def compute_required_counts():
     global required_counts
-    req = {note: 0 for note in NOTE_NAMES}
+    req = {}
     for keys in notes_by_tick.values():
         counter = {}
         for key in keys:
@@ -275,8 +276,10 @@ def compute_required_counts():
         for name, c in counter.items():
             if c > req.get(name, 0):
                 req[name] = c
-    required_counts = req
-
+    required_counts = {**{note: req.pop(note, 0) for note in NOTE_NAMES}, **dict(sorted(req.items()))}  # items last
+    for name in required_counts:
+        note_positions.setdefault(name, [])
+    show_item_buttons()
     refresh_labels()
 
 # ---------------- Mapping / caching (NEW) ----------------
@@ -336,18 +339,25 @@ def load_song(file_path):
     try:
         song = pynbs.read(file_path)
         tempo = float(song.header.tempo)
-        changer_ids = {16 + i for i, inst in enumerate(song.instruments)
-                       if getattr(inst, 'name', '') == 'Tempo Changer'}
+        custom = {16 + i: getattr(inst, 'name', '') for i, inst in enumerate(song.instruments)}
+        changer_ids = {i for i, name in custom.items() if name == 'Tempo Changer'}
         tempo_changes = {n.tick: n.pitch / 15.0 for n in song.notes if n.instrument in changer_ids}
-        keys_by_tick, skipped = {}, 0
+        keys_by_tick, held, skipped = {}, {}, 0
         for n in song.notes:
             if n.instrument in changer_ids:
                 continue
-            if timing.NOTE_MIN <= n.key <= timing.NOTE_MAX:
-                keys_by_tick.setdefault(n.tick, []).append(n.key)
-            else:
+            if not timing.NOTE_MIN <= n.key <= timing.NOTE_MAX:
                 skipped += 1
-        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes)
+                continue
+            item = custom.get(n.instrument)  # a game sound (the studio's custom instrument): one item per key row
+            name = f"{item} {timing.note_name(n.key)}" if item else n.key
+            if item in timing.HELD:  # the jet sounds while its delay is on: a delay of its own, length in fine pitch
+                key = (n.tick, len(held))
+                held[key] = n.pitch if timing.DELAY_MIN_CS <= n.pitch <= timing.DELAY_MAX_CS else timing.HOLD_CS
+                keys_by_tick[key] = [name]
+            else:
+                keys_by_tick.setdefault(n.tick, []).append(name)
+        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, held)
         straight = len(new_chain)
         if repeat_var.get():
             new_chain = timing.fold_repeats(new_chain, keys_by_tick)
@@ -364,18 +374,27 @@ def load_song(file_path):
     compute_required_counts()
 
     fillers = sum(c.tick is None for c in chain)
-    used = [n if required_counts[n] == 1 else f"{n}x{required_counts[n]}" for n in NOTE_NAMES if required_counts[n]]
+    used = [n if c == 1 else f"{n}x{c}" for n, c in required_counts.items() if c and n in NOTE_NAMES]
+    items = [n if c == 1 else f"{n}x{c}" for n, c in required_counts.items() if c and n not in NOTE_NAMES]
     output_text.delete(1.0, tk.END)
     output_text.insert(tk.END, f"Loaded: {song_name}  |  tempo {tempo:g} t/s, {len(tempo_changes)} tempo change(s)\n")
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
-                               f"{f' ({fillers} empty, for gaps over 10 s or repeats)' if fillers else ''}"
+                               f"{f' ({fillers} empty: long gaps, repeats, jets or the start)' if fillers else ''}"
                                f"  |  connections: {sum(len(b.cells) for b in timing.plan_batches(chain, notes_by_tick))}\n")
     if len(chain) < straight:
-        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
-                                   "The chain is not one straight line: connect these by hand or run Fix on each:\n")
+        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}).\n")
+    if any(c.to is not None for c in chain):
+        output_text.insert(tk.END, "The chain is not one straight line (repeats, or notes under 0.05 s apart): "
+                                   "after Make Song, run Fix on each of these or connect them by hand:\n")
         for line in _link_lines():
             output_text.insert(tk.END, f"  {line}\n")
+    jets = timing.held_cells(chain)
+    if jets:
+        output_text.insert(tk.END, f"Jets sound while their delay is on: set these to the normal mode (not Legacy): "
+                                   f"delay {_numbers(jets)}\n")
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
+    if items:
+        output_text.insert(tk.END, f"Game items ({len(items)}): {', '.join(items)}\n")
     if skipped:
         output_text.insert(tk.END, f"Skipped {skipped} note(s) outside F#0..F#24\n")
     output_text.insert(tk.END, f"Estimated: build ~{_estimate('build', timing.plan_batches(chain, notes_by_tick)):.0f} s, "
@@ -425,9 +444,11 @@ def show_table():
     lines = ["Delay | Tick | Time (s) | Notes", "-" * 60]
     for i, cell in enumerate(chain):
         names = ", ".join(timing.note_name(k) for k in notes_by_tick.get(cell.tick, []))
-        tick = "-" if cell.tick is None else str(cell.tick)
+        jet = isinstance(cell.tick, tuple)
+        tick = "-" if cell.tick is None else str(cell.tick[0] if jet else cell.tick)
         link = "" if cell.to is None else f"  -> {_numbers(cell.to) or 'nothing'}"
-        lines.append(f"{i + 1:5d} | {tick:>4} | {cell.value_cs / 100:8.2f} | {names or '<empty>'}{link}")
+        mode = "  (normal mode, not Legacy)" if jet else ""
+        lines.append(f"{i + 1:5d} | {tick:>4} | {cell.value_cs / 100:8.2f} | {names or '<empty>'}{link}{mode}")
     output_text.insert(tk.END, "\n".join(lines) + "\n")
     output_text.see(tk.END)
 
@@ -436,7 +457,7 @@ def next_missing():
     for corner in CORNERS:
         if delay_grid[corner] is None:
             return ("corner", corner)
-    for note in NOTE_NAMES:
+    for note in required_counts:  # the notes, then the game items
         if len(note_positions[note]) < required_counts[note]:
             return ("note", note)
     return None
@@ -447,7 +468,7 @@ def _need(note):
 def _points_left():
     """Corners and note blocks still to capture."""
     return (sum(point is None for point in delay_grid.values())
-            + sum(max(0, required_counts[note] - len(points)) for note, points in note_positions.items()))
+            + sum(max(0, required_counts.get(note, 0) - len(points)) for note, points in note_positions.items()))
 
 def describe(what):
     kind, name = what
@@ -504,7 +525,7 @@ def reset_notes():
     if not messagebox.askyesno("Reset all notes", "Forget the captured position of every note block?",
                                default="no", parent=root):
         return
-    for note in NOTE_NAMES:
+    for note in note_positions:
         note_positions[note] = []
     target = None
     points_changed()
@@ -571,7 +592,7 @@ def clear_points():
     global target
     for corner in CORNERS:
         delay_grid[corner] = None
-    for note in NOTE_NAMES:
+    for note in note_positions:
         note_positions[note] = []
     dot_moves.clear()
     target = None
@@ -602,6 +623,19 @@ def refresh_labels():
     else:
         line = "All points set: click Make Song, Set Delays or Paint Delays, then F6"
     hint_var.set("F5 save the point under the mouse · F6 start / pause · F7 stop · F8 show points\n" + line)
+
+def show_item_buttons():
+    """One point button per game item of the loaded song (a game sound on one key row), as for the notes."""
+    for name in [n for n in note_buttons if n not in NOTE_NAMES]:
+        note_buttons.pop(name).master.destroy()
+        clear_buttons.pop(name)
+    for i, name in enumerate(n for n in required_counts if n not in NOTE_NAMES):
+        cell = tk.Frame(frame_items)
+        cell.grid(row=i // 4, column=i % 4, padx=3, pady=1)
+        note_buttons[name] = tk.Button(cell, text=name, width=24, command=lambda n=name: set_target(("note", n)))
+        note_buttons[name].pack(side="left")
+        clear_buttons[name] = tk.Button(cell, text="✕", width=2, command=lambda n=name: clear_point(("note", n)))
+        clear_buttons[name].pack(side="left")
 
 def tool_gui_points():
     """Screen positions of tool 4's Unbind block button and tool 6's Delay time field, worked out
@@ -892,9 +926,8 @@ def restore_state():
     saved["window_bounds"] = bounds
     for corner, point in saved["corners"].items():
         delay_grid[corner] = point and tuple(point)
-    for note, points in saved["notes"].items():
-        if note in note_positions:
-            note_positions[note] = [tuple(p) for p in points]
+    for note, points in saved["notes"].items():  # a note, or a game item of some song
+        note_positions[note] = [tuple(p) for p in points]
     cols_var.set(str(saved["cols"] or ""))
     rows_var.set(str(saved["rows"] or ""))
     for name, var in _saved_vars().items():
@@ -1302,8 +1335,10 @@ def play_song_thread(settings, first=1):
 
     _put_tool_away(settings, '4')
     root.after(0, job_var.set, "delays")
+    links = [i for i, cell in enumerate(chain) if cell.to is not None]
+    fix = f" Now run Fix on delay {_numbers(links)} (the chain is not one straight line)." if links else ""
     _status("Build done\nTake tool 6, press F6 to set the delays")
-    _log("Build done. Set Delays is selected: take tool 6 and press F6.\n")
+    _log(f"Build done.{fix} Set Delays is selected: take tool 6 and press F6.\n")
 
 
 def clear_song_thread(settings, _first=1):
@@ -1687,6 +1722,8 @@ for i, note in enumerate(NOTE_NAMES):
     clear_buttons[note].pack(side="left")
 reset_notes_btn = tk.Button(frame_notes, text="Reset all notes", command=reset_notes)
 reset_notes_btn.grid(row=3, column=4, columnspan=3, sticky="ew", padx=3, pady=1)  # the free cells after F#24
+frame_items = tk.Frame(points_box)  # the song's game items (show_item_buttons)
+frame_items.pack(padx=6, pady=(0, 4))
 
 # Settings
 settings_box = _box("Settings")

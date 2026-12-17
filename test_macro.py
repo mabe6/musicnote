@@ -1024,6 +1024,54 @@ class MacroTest(unittest.TestCase):
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
         self.assertEqual(self.clicks(), [cells[13], UNBIND, cells[12], cells[13], cells[13], (10, 500)])
 
+    # ---- songs saved by the BABFT Note Studio: branches, game sounds, a jet ----
+    def studio_song(self):
+        """100 t/s (tick t plays at (t + 1) / 100 s): notes at 0.50, 0.55 and 0.56 s (the last two 0.01 s apart), a
+        wooden door on two key rows at 1.00 s and a jet that sounds for 1 s from 3.00 s (its length in the fine pitch)."""
+        song = pynbs.new_file(tempo=100.0)
+        song.instruments = [pynbs.Instrument(16, "door wooden", ""), pynbs.Instrument(17, "random jetsound", "")]
+        song.notes = [pynbs.Note(49, 0, 0, 45), pynbs.Note(54, 0, 0, 46), pynbs.Note(55, 0, 0, 47),
+                      pynbs.Note(99, 0, 16, 45), pynbs.Note(99, 1, 16, 46), pynbs.Note(299, 0, 17, 45, pitch=100)]
+        path = os.path.join(tempfile.mkdtemp(), "studio.nbs")
+        song.save(path)
+        musicnote.load_song(path)
+        musicnote.update_mapping()
+
+    def test_a_studio_song_plays_every_note_at_its_time_and_the_log_says_what_to_link_and_switch(self):
+        self.studio_song()
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.56, 1.0, 2.0, 3.0])
+        text = self.output()
+        for line in ("delay 1 -> 2-3", "delay 2 -> nothing", "normal mode (not Legacy): delay 6",
+                     "Game items (3): door wooden F#12, door wooden G13, random jetsound F#12"):
+            self.assertIn(line, text)
+
+    def test_game_items_get_points_like_the_notes_and_make_song_connects_them(self):
+        self.studio_song()
+        items = ["door wooden F#12", "door wooden G13", "random jetsound F#12"]
+        self.assertEqual([musicnote.required_counts[name] for name in items], [1, 1, 1])
+        self.assertEqual([musicnote.note_buttons[name].cget("text") for name in items],
+                         [f"{name}: 0/1" for name in items])
+        musicnote.clear_points()
+        points = [(100, 100), (400, 200), (10, 500), (20, 500), (30, 500), (40, 500), (50, 500), (60, 500)]
+        for position in points:
+            musicnote.capture_point(position, ROBLOX)
+        self.assertIsNone(musicnote.next_missing())
+        self.assertEqual([musicnote.note_positions[name] for name in items], [[(40, 500)], [(50, 500)], [(60, 500)]])
+        musicnote.play_song_thread(self.settings)
+        cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
+        clicks = self.clicks()
+        for cell, item in ((3, (40, 500)), (3, (50, 500)), (5, (60, 500))):
+            self.assertEqual(clicks[clicks.index(item) - 1], cells[cell])
+        self.assertIn("Build done. Now run Fix on delay 1-2", self.output())   # the links that are not a straight line
+
+    def test_item_points_come_back_after_a_restart(self):
+        self.studio_song()
+        musicnote.note_positions["door wooden G13"] = [(50, 500)]
+        musicnote.save_all()
+        musicnote.clear_points()
+        musicnote.restore_state()
+        self.assertEqual(musicnote.note_positions["door wooden G13"], [(50, 500)])
+
     def test_fix_on_a_song_not_built_here_asks_first(self):
         musicnote.fix_delay_var.set("2")
         self.answer(False)

@@ -1,3 +1,4 @@
+import random
 import unittest
 
 import timing
@@ -36,10 +37,13 @@ class PlanChainTest(unittest.TestCase):
         self.assertEqual([c.tick for c in chain], [0, None, 15])
         self.assertEqual(values(chain), [100, 750, 750])
 
-    def test_tick_shorter_than_005_uses_minimum_and_catches_up_later(self):
-        # 30 t/s: targets 3.3, 6.7, 36.7 cs
+    def test_ticks_closer_than_005_hang_off_one_earlier_delay_and_keep_their_gap(self):
+        # 30 t/s: targets 3, 7, 37 cs; the first two are too close for the start button to start both, so an empty
+        # delay (0.05 s) does and the song starts 0.07 s later
         chain = timing.plan_chain({0: [40], 1: [40], 10: [40]}, 30.0, {})
-        self.assertEqual(values(chain), [5, 5, 27])
+        self.assertEqual([(c.value_cs, c.tick) for c in chain], [(5, None), (5, 0), (9, 1), (30, 10)])
+        self.assertEqual(timing.cell_times(chain), [0.05, 0.10, 0.14, 0.44])
+        self.assertEqual([c.to for c in chain], [(1, 2), (), None, None])
 
     def test_every_value_is_in_game_range(self):
         ticks = {0: [40], 1: [40], 2: [40], 400: [40], 401: [40]}
@@ -50,6 +54,103 @@ class PlanChainTest(unittest.TestCase):
     def test_zero_tempo_is_rejected(self):
         with self.assertRaises(ValueError):
             timing.plan_chain({0: [40]}, 0.0, {})
+
+
+def hop_times(chain, hop_cs):
+    """Game time (0.01 s) when every cell plays if each delay the signal passes also costs hop_cs (the game's overhead)."""
+    times, out = [None] * len(chain), {}
+    for a, b in timing.chain_edges(chain):
+        out.setdefault(a, []).append(b)
+    times[0], todo = chain[0].value_cs + hop_cs, [0]
+    while todo:
+        i = todo.pop()
+        for j in out.get(i, ()):
+            t = times[i] + chain[j].value_cs + hop_cs
+            if times[j] is None or t < times[j]:
+                times[j] = t
+                todo.append(j)
+    return times
+
+
+def at(*times):
+    """{tick: [key]} at 100 t/s for notes at these times (0.01 s): the note at t is in tick t - 1."""
+    return {t - 1: [33 + i % 25] for i, t in enumerate(times)}
+
+
+JET = "random jetsound F#12"
+
+
+class BranchTest(unittest.TestCase):
+    """Notes closer than the shortest delay (0.05 s) hang off one earlier delay, as the studio's song.plan builds them:
+    each delay is started by the latest delay that ends at least 0.05 s before it."""
+
+    def check(self, notes, held=None):
+        """Plan at 100 t/s and check that the game, walking the links from delay 1, plays every note at its time."""
+        chain = timing.plan_chain(notes, 100.0, {}, held)
+        parents = {}
+        for a, b in timing.chain_edges(chain):
+            parents.setdefault(b, []).append(a)
+        self.assertNotIn(0, parents, "delay 1 is started by the start button only")
+        self.assertTrue(all(len(parents.get(i, ())) == 1 for i in range(1, len(chain))), "one link into every delay")
+        self.assertTrue(all(5 <= c.value_cs <= 1000 for c in chain))
+        base = {t: (t if isinstance(t, int) else t[0]) + 1 for t in notes}   # a jet is keyed (tick, n)
+        played = {c.tick: round(t * 100) for c, t in zip(chain, timing.cell_times(chain)) if c.tick is not None}
+        lead = min(played.values()) - min(base.values())
+        self.assertIn(lead, range(6), "the song may only start a hair later after the button")
+        self.assertEqual(played, {t: v + lead for t, v in base.items()})
+        return chain
+
+    def test_two_notes_10_ms_apart_are_started_together_by_one_earlier_delay(self):
+        chain = self.check(at(50, 55, 56))
+        self.assertEqual([c.value_cs for c in chain], [50, 5, 6])
+        self.assertEqual([c.to for c in chain], [(1, 2), (), None])
+
+    def test_sparse_notes_stay_a_straight_chain(self):
+        chain = self.check(at(*range(5, 500, 7)))
+        self.assertTrue(all(c.to is None for c in chain))
+
+    def test_dense_random_notes_all_play_at_their_time(self):
+        rng = random.Random(1)
+        self.check(at(*sorted(rng.sample(range(5, 4000), 900)), 9000))
+
+    def test_notes_at_the_same_time_in_different_ticks_play_together(self):
+        # over 100 t/s two ticks can round to the same 0.01 s: neither may hang off the start button with the other
+        chain = timing.plan_chain({0: [33], 1: [34], 39: [35]}, 200.0, {})   # 0.01, 0.01 and 0.20 s
+        times = dict(zip((c.tick for c in chain), timing.cell_times(chain)))
+        self.assertEqual((times[1], round(times[39] - times[0], 2)), (times[0], 0.19))
+        self.assertIsNone(chain[0].tick)
+
+    def test_runs_of_delays_that_start_one_another_stay_together_in_the_grid_so_few_links_differ(self):
+        # 58 hangs off 50 next to 55, then 61 off 55 and 64 off 58: two runs side by side in time
+        chain = self.check(at(50, 55, 58, 61, 64, 67, 75))
+        self.assertEqual([c.tick + 1 for c in chain], [50, 58, 64, 55, 61, 67, 75])
+        self.assertEqual([(i, c.to) for i, c in enumerate(chain) if c.to is not None], [(0, (1, 3)), (2, ())])
+
+    def test_whatever_the_game_adds_per_delay_a_note_never_plays_before_an_earlier_one_and_siblings_stay_apart(self):
+        rng = random.Random(2)
+        chain = self.check(at(*sorted(rng.sample(range(5, 3000), 700))))
+        planned = [round(t * 100) for t in timing.cell_times(chain)]
+        for hop in (1, 3):
+            game = hop_times(chain, hop)
+            pairs = sorted(zip(planned, game))
+            self.assertEqual(pairs, sorted(pairs, key=lambda p: p[1]))
+        siblings = timing.plan_chain(at(50, 55, 56), 100.0, {})
+        self.assertEqual(hop_times(siblings, 3)[2] - hop_times(siblings, 3)[1], 1)   # still 0.01 s apart
+
+    def test_a_jet_gets_a_delay_of_its_own_in_the_normal_mode_started_its_length_before_it_sounds(self):
+        # a normal delay started at s turns on at s + value and stays on as long: the jet sounds from 3 s to 4 s
+        chain = self.check({49: [45], (299, 0): [JET]}, {(299, 0): 100})
+        self.assertEqual([(c.value_cs, c.tick) for c in chain], [(50, 49), (150, None), (100, (299, 0))])
+        self.assertEqual(timing.cell_times(chain), [0.5, 2.0, 3.0])
+        self.assertEqual(timing.held_cells(chain), [2])
+        chain = self.check({199: [45], (299, 0): [JET]}, {(299, 0): 100})   # the note's delay starts it
+        self.assertEqual([(c.value_cs, c.tick) for c in chain], [(200, 199), (100, (299, 0))])
+
+    def test_a_jet_longer_than_the_time_before_it_makes_the_song_start_later_after_the_button(self):
+        chain = timing.plan_chain({79: [45], (79, 0): [JET]}, 100.0, {}, {(79, 0): 100})
+        self.assertEqual(timing.cell_times(chain), [0.05, 1.05, 1.05])
+        self.assertEqual([(c.value_cs, c.tick, c.to) for c in chain],
+                         [(5, None, (1, 2)), (100, 79, ()), (100, (79, 0), None)])
 
 
 class PlanBatchesTest(unittest.TestCase):
@@ -209,21 +310,6 @@ class FoldRepeatsTest(unittest.TestCase):
     """A repeated phrase is built once as a star: every note of it has its own delay, fired by the delay before the phrase,
     with the time from the phrase's start. The main line waits for the phrase on ONE delay of the phrase's whole time."""
 
-    def hop_times(self, chain, hop_cs):
-        """Game seconds when every cell plays if each delay the signal passes also costs hop_cs (the game's overhead)."""
-        times, out = [None] * len(chain), {}
-        for a, b in timing.chain_edges(chain):
-            out.setdefault(a, []).append(b)
-        times[0], todo = chain[0].value_cs + hop_cs, [0]
-        while todo:
-            i = todo.pop()
-            for j in out.get(i, ()):
-                t = times[i] + chain[j].value_cs + hop_cs
-                if times[j] is None or t < times[j]:
-                    times[j] = t
-                    todo.append(j)
-        return times
-
     def test_a_song_without_repeats_stays_a_straight_chain(self):
         notes, chain = song([50], P, Q)
         self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
@@ -256,7 +342,7 @@ class FoldRepeatsTest(unittest.TestCase):
         notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         folded = timing.fold_repeats(chain, notes, 5)
         for overhead in (0, 1, 7):
-            times = self.hop_times(folded, overhead)
+            times = hop_times(folded, overhead)
             self.assertEqual(times[1], times[len(folded) - 1], overhead)   # pause = the phrase's last note delay
             # and the gap after the phrase is the next delay's own value plus its own overhead
             self.assertEqual(times[2] - times[1], folded[2].value_cs + overhead)
@@ -286,6 +372,20 @@ class FoldRepeatsTest(unittest.TestCase):
     def test_phrases_shorter_than_the_minimum_stay_as_they_are(self):
         notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)
         self.assertEqual(timing.fold_repeats(chain, notes, 6), chain)
+
+    def test_a_chain_with_branches_folds_too_and_every_note_keeps_its_second(self):
+        # 0.25 s per note, and a note 0.01 s after R's first: both hang off Q's last delay, between the two plays of P
+        keys = [50] + P + Q + R + S + P + [51]
+        notes = {25 * i: [k] for i, k in enumerate(keys)}
+        notes[25 * 11 + 1] = [55]
+        chain = timing.plan_chain(notes, 100.0, {})
+        folded = timing.fold_repeats(chain, notes, 5)
+        self.assertEqual(len(folded), len(chain) - 10 + 2 + 5)   # P is built once
+        before = {c.tick: t for c, t in zip(chain, timing.cell_times(chain)) if c.tick is not None}
+        after = {c.tick: t for c, t in zip(folded, timing.cell_times(folded)) if c.tick is not None}
+        self.assertEqual(after, {t: before[t] for t in after})
+        self.assertEqual(sorted(set(before) - set(after)), [25 * i for i in range(21, 26)])   # the second P's
+        self.assertEqual(sum(c.to not in (None, ()) for c in folded), 3)   # the branch and the two starters of P
 
     def test_the_end_of_the_main_line_links_to_nothing_and_every_delay_is_in_the_game_range(self):
         notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)

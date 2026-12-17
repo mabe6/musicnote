@@ -23,20 +23,22 @@ The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookie
 
 ## How to use
 
-1. **Load NBS.** The log shows how many delays you need and which notes the song uses.
+1. **Load NBS.** The log shows how many delays you need and which notes and game items the song uses.
 2. **Place the delays** in a rectangular grid and chain them left to right, row by row. Connect your start button to delay 1.
-3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note.
-4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block. The line at the top of the window says what comes next.
+3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note. A song with game sounds (see [Songs](#songs)) also lists items such as `door wooden F#12: 0/1`: place one of that item for each button.
+4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block, then each item. The line at the top of the window says what comes next.
 5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off. If single dots still miss their blocks, tick **Move red dots with the mouse** and drag each one onto its delay block (setting a corner again puts all dots back).
 6. **Make Song** (tool 4) → press F6 in Roblox.
-7. **Set Delays** (tool 6) → press F6.
-8. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
+7. If the log says **"The chain is not one straight line"**, run **Fix delay** on each delay it lists (or link them by hand): `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
+8. **Set Delays** (tool 6) → press F6.
+9. If the log lists **jets**, switch those delays from Legacy to the normal mode by hand: a jet sounds as long as its delay is on.
+10. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
 
 Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
 ## Options
 
-- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay**.
+- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay** (step 7).
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
 - **Always on top**, **Save log file**.
@@ -53,7 +55,11 @@ Points and settings are saved automatically in `%APPDATA%\BABFT Music Macro` (th
 
 ## Songs
 
-The macro reads `.nbs` files ([Note Block Studio](https://noteblock.studio)). Only notes from F#0 to F#24 are played; instruments are ignored and tempo changes work.
+The macro reads `.nbs` files ([Note Block Studio](https://noteblock.studio)). Only notes from F#0 to F#24 are played and tempo changes work. Every built-in instrument is played by the note block.
+
+A custom instrument is a game item named after it, such as `door wooden` or `cannon shot` (as BABFT Note Studio saves game sounds). Game sounds have no pitch, so each key row of an instrument is its own item. A `random jetsound` note is a jet: it gets its own delay, as long as the jet sounds (its length is in the note's fine pitch, 1 s if there is none).
+
+Notes closer together than 0.05 s (the shortest delay) are still played on time: they hang off one earlier delay, so two delays started together, 0.01 s apart in value, play 0.01 s apart.
 
 You can find songs at [Online Sequencer](https://onlinesequencer.net/sequences?sort=2&search=piano): download the MIDI, import it in Note Block Studio and save as `.nbs`.
 
