@@ -343,14 +343,17 @@ def load_song(file_path):
         custom = {16 + i: getattr(inst, 'name', '') for i, inst in enumerate(song.instruments)}
         changer_ids = {i for i, name in custom.items() if name == 'Tempo Changer'}
         tempo_changes = {n.tick: n.pitch / 15.0 for n in song.notes if n.instrument in changer_ids}
-        keys_by_tick, held, skipped = {}, {}, 0
+        keys_by_tick, held, skipped, left_out = {}, {}, 0, 0
         for n in song.notes:
             if n.instrument in changer_ids:
+                continue
+            item = custom.get(n.instrument)  # a game sound (the studio's custom instrument): one item per key row
+            if item and notes_only_var.get():
+                left_out += 1
                 continue
             if not timing.NOTE_MIN <= n.key <= timing.NOTE_MAX:
                 skipped += 1
                 continue
-            item = custom.get(n.instrument)  # a game sound (the studio's custom instrument): one item per key row
             name = f"{item} {timing.note_name(n.key)}" if item else n.key
             if item in timing.HELD:  # the jet sounds while its delay is on: a delay of its own, length in fine pitch
                 key = (n.tick, len(held))
@@ -396,6 +399,8 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
     if items:
         output_text.insert(tk.END, f"Game items ({len(items)}): {', '.join(items)}\n")
+    if left_out:
+        output_text.insert(tk.END, f"Notes only: {left_out} game sound(s) left out\n")
     if skipped:
         output_text.insert(tk.END, f"Skipped {skipped} note(s) outside F#0..F#24\n")
     output_text.insert(tk.END, f"Estimated: build ~{_estimate('build', timing.plan_batches(chain, notes_by_tick)):.0f} s, "
@@ -638,8 +643,38 @@ def refresh_labels():
         line = "All points set: click Make Song, Set Delays or Paint Delays, then F6"
     hint_var.set("F5 save the point under the mouse · F6 start / pause · F7 stop · F8 show points\n" + line)
 
+@contextmanager
+def window_follows():
+    """Resize the window by what the change inside needs: Tk stops doing that once the player has resized it. Then move
+    it up if its bottom would be below the screen."""
+    root.update_idletasks()
+    width, height, needed = root.winfo_width(), root.winfo_height(), root.winfo_reqheight()
+    by_hand = height > 1 and (width, height) != (root.winfo_reqwidth(), needed)   # 1: not laid out yet
+    yield
+    root.update_idletasks()
+    if root.winfo_reqheight() == needed or root.state() == "zoomed":
+        return
+    area = wintypes.RECT()   # shortcut: the main screen without its taskbar, ask for the window's own when one is missed
+    ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(area), 0)  # SPI_GETWORKAREA
+    title_bar = root.winfo_rooty() - root.winfo_y()
+    room = area.bottom - area.top - title_bar
+    new_height = root.winfo_reqheight()
+    if by_hand:
+        new_height = min(max(new_height, height + new_height - needed), room)   # too low: the log gives up its space
+        root.geometry(f"{max(width, root.winfo_reqwidth())}x{new_height}")
+    if root.winfo_y() > area.bottom - title_bar - new_height:
+        root.geometry(f"+{root.winfo_x()}+{max(area.top, area.bottom - title_bar - new_height)}")
+
 def show_item_buttons():
     """One point button per game item of the loaded song (a game sound on one key row), as for the notes."""
+    with window_follows():
+        _make_item_buttons()
+        if len(note_buttons) > len(NOTE_NAMES):
+            frame_items.pack(padx=6, pady=(0, 4))
+        else:
+            frame_items.pack_forget()  # an emptied frame would keep its old size
+
+def _make_item_buttons():
     for name in [n for n in note_buttons if n not in NOTE_NAMES]:
         note_buttons.pop(name).master.destroy()
         clear_buttons.pop(name)
@@ -883,6 +918,7 @@ def _saved_vars():
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
+            "notes_only": notes_only_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
             "dot_size": dot_size_var}
 
@@ -1633,7 +1669,7 @@ root.title("Music macro v3.0")
 def _box(title):
     """A titled group of the window."""
     box = tk.LabelFrame(root, text=title)
-    box.pack(fill="x", padx=6, pady=3)
+    box.grid(sticky="ew", padx=6, pady=3)
     return box
 
 def _row(parent):
@@ -1654,6 +1690,7 @@ skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 3 / 4 / 6
 repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
+notes_only_var = tk.BooleanVar(value=False)  # on: the song is planned without its game sounds (items, jets)
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
 advanced_var = tk.BooleanVar(value=False)
@@ -1674,31 +1711,31 @@ def set_always_on_top():
     root.attributes("-topmost", bool(always_on_top_var.get()))
 
 def show_advanced():
-    if advanced_var.get():
-        advanced_frame.pack(fill="x", padx=6, pady=3)  # the last thing in the window
-        for box in start_at_boxes:
-            box.grid()
-    else:
-        advanced_frame.pack_forget()
-        for box in start_at_boxes:
-            box.grid_remove()
+    with window_follows():
+        for box in (advanced_frame, *start_at_boxes):
+            box.grid() if advanced_var.get() else box.grid_remove()
 
-def repeat_changed():
-    """The option changes the chain, so the loaded song is planned again."""
-    if _warn_if_run_active("change Repeats"):
-        repeat_var.set(not repeat_var.get())
+def plan_option_changed(name, var):
+    """Repeats / Notes only change the chain, so the loaded song is planned again."""
+    if _warn_if_run_active(f"change {name}"):
+        var.set(not var.get())
     elif saved["song_path"]:
         load_song(saved["song_path"])
 
 hint_var = tk.StringVar()
-tk.Label(root, textvariable=hint_var, anchor="w", justify="left").pack(fill="x", padx=6, pady=(6, 0))
+tk.Label(root, textvariable=hint_var, anchor="w", justify="left").grid(sticky="ew", padx=6, pady=(6, 0))
 
 # Song and run: load the song, then the three jobs and how far each one got
 run_box = _box("Song and run")
 tk.Button(run_box, text="Load NBS", width=14, command=load_nbs).grid(row=0, column=0, padx=2, pady=2)
-repeat_btn = tk.Checkbutton(run_box, text="Repeats (build a repeated part only once)", variable=repeat_var,
-                            command=repeat_changed)
-repeat_btn.grid(row=0, column=1, columnspan=2, sticky="w", padx=8)
+plan_options = tk.Frame(run_box)
+plan_options.grid(row=0, column=1, columnspan=2, sticky="w", padx=8)
+repeat_btn = tk.Checkbutton(plan_options, text="Repeats (build a repeated part only once)", variable=repeat_var,
+                            command=lambda: plan_option_changed("Repeats", repeat_var))
+repeat_btn.pack(side="left")
+notes_only_btn = tk.Checkbutton(plan_options, text="Notes only (skip game sounds)", variable=notes_only_var,
+                                command=lambda: plan_option_changed("Notes only", notes_only_var))
+notes_only_btn.pack(side="left", padx=(8, 0))
 buttons = []
 start_at_boxes = []  # "start at delay" fields: Advanced only
 for line, (part, title, progress_var, from_var) in enumerate((("build", "Make Song", build_progress_var, make_from_var),
@@ -1718,7 +1755,9 @@ tk.Button(run_box, text="Colours...", command=show_colours).grid(row=3, column=2
 button_bg = make_song_btn.cget("bg")
 
 output_text = scrolledtext.ScrolledText(root, width=90, height=8, wrap="word")
-output_text.pack(fill="both", expand=True, padx=6, pady=4)
+output_text.grid(sticky="nsew", padx=6, pady=4)
+root.columnconfigure(0, weight=1)
+root.rowconfigure(output_text.grid_info()["row"], weight=1)  # only the log takes or gives up space
 
 # Points: the two grid corners, the grid size, and one button per note
 points_box = _box("Points: click a button, put the mouse on that spot in the game, press F5")
@@ -1749,7 +1788,6 @@ for i, note in enumerate(NOTE_NAMES):
 reset_notes_btn = tk.Button(frame_notes, text="Reset all notes", command=reset_notes)
 reset_notes_btn.grid(row=3, column=4, columnspan=3, sticky="ew", padx=3, pady=1)  # the free cells after F#24
 frame_items = tk.Frame(points_box)  # the song's game items (show_item_buttons)
-frame_items.pack(padx=6, pady=(0, 4))
 
 # Settings
 settings_box = _box("Settings")
@@ -1763,7 +1801,7 @@ tk.Checkbutton(options_row, text="Advanced options", variable=advanced_var,
                command=show_advanced).pack(side="left", padx=(8, 0))
 
 # Advanced: waits, and repairing a delay
-advanced_frame = tk.LabelFrame(root, text="Advanced")
+advanced_frame = _box("Advanced")  # show_advanced
 waits_box = tk.LabelFrame(advanced_frame, text="Make Song: wait after each note click = base + per delay + per 100 connections")
 waits_box.pack(fill="x", padx=4, pady=2)
 _spin(waits_box, "Base (ms)", wait_base_var, 30000, 10)
@@ -1873,6 +1911,7 @@ for var in (make_from_var, delays_from_var, expected_fps_var, wait_base_var, wai
     var.trace_add("write", refresh_progress)
 refresh_labels()
 refresh_progress()
+show_advanced()
 
 if __name__ == "__main__":
     restore_state()

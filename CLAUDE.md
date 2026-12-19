@@ -220,6 +220,12 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
   zwykłe okno otwarte później (zgłoszenie użytkownika).
 
+- "Notes only (skip game sounds)" (2026-12-19, prośba użytkownika): pole obok Repeats, zapisywane; piosenka planowana bez
+  dźwięków z gry i jetów (bez przycisków i delayów dla nich), log pisze, ile pominięto.
+- Rozmiar okna (2026-12-19, zgłoszenie użytkownika): po ręcznej zmianie rozmiaru Tk przestaje dopasowywać okno, więc robi to
+  window_follows (Advanced i przyciski przedmiotów): rośnie / maleje o tyle, ile zajmuje zmiana, i podjeżdża w górę, gdy dół
+  wychodzi poza ekran. Układ głównego okna to grid: miejsce bierze i oddaje tylko log.
+
 - "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
   narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
   settings["moved_dots"]). Start biegu odznacza (inaczej kropki łapałyby kliki makra); ustawienie rogu lub zmiana

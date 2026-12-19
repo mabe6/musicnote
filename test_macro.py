@@ -849,7 +849,63 @@ class MacroTest(unittest.TestCase):
         self.assertEqual([w.winfo_manager() for w in advanced], [""] * 3)
         musicnote.advanced_var.set(True)
         musicnote.show_advanced()
-        self.assertEqual(sorted(w.winfo_manager() for w in advanced), ["grid", "grid", "pack"])
+        self.assertEqual([w.winfo_manager() for w in advanced], ["grid"] * 3)
+
+    def window_size(self):
+        musicnote.root.update()
+        return musicnote.root.winfo_width(), musicnote.root.winfo_height()
+
+    def show_window(self):
+        """A hidden window has no size of its own: show it unseen, without taking the focus (deiconify would)."""
+        self.addCleanup(musicnote.root.withdraw)
+        self.addCleanup(musicnote.root.attributes, "-alpha", 1.0)
+        musicnote.root.attributes("-alpha", 0.0)
+        musicnote.root.state("normal")
+
+    def resize_by_hand(self, width, height):
+        self.addCleanup(musicnote.root.geometry, "")
+        musicnote.root.geometry(f"{width}x{height}+0+0")
+        self.assertEqual(self.window_size(), (width, height))
+
+    def set_advanced(self, shown):
+        musicnote.advanced_var.set(shown)
+        musicnote.show_advanced()
+
+    def test_a_window_the_player_resized_still_grows_for_the_advanced_box_and_shrinks_back(self):
+        self.addCleanup(self.set_advanced, False)
+        self.set_advanced(False)
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width + 50, height + 30)
+        self.set_advanced(True)
+        grown = self.window_size()
+        self.assertEqual(grown, (width + 50, height + 30 + musicnote.advanced_frame.winfo_reqheight() + 6))
+        self.set_advanced(False)
+        self.assertEqual(self.window_size(), (width + 50, height + 30))
+
+    def test_a_window_the_player_resized_grows_for_the_songs_game_items(self):
+        self.set_advanced(False)
+        musicnote.compute_required_counts()   # the plain song of setUp: no items left from another test
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width + 50, height)
+        self.studio_song()
+        self.assertGreater(self.window_size()[1], height)
+        self.assertGreaterEqual(musicnote.root.winfo_height(), musicnote.root.winfo_reqheight())
+        self.addCleanup(musicnote.notes_only_var.set, False)
+        musicnote.notes_only_btn.invoke()   # no items: their place in the window goes too
+        self.assertEqual(self.window_size(), (width + 50, height))
+
+    def test_in_a_window_too_low_for_everything_only_the_log_gets_smaller(self):
+        self.addCleanup(self.set_advanced, False)
+        self.set_advanced(True)
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width, height - 80)
+        self.assertEqual(musicnote.advanced_frame.winfo_height(), musicnote.advanced_frame.winfo_reqheight())
 
     def test_paint_delays_with_open_tool_equips_tool_3_and_puts_it_away(self):
         self.settings["open_tool"] = True
@@ -1115,6 +1171,26 @@ class MacroTest(unittest.TestCase):
         for cell, item in ((3, (40, 500)), (3, (50, 500)), (5, (60, 500))):
             self.assertEqual(clicks[clicks.index(item) - 1], cells[cell])
         self.assertIn("Build done. Now run Fix on delay 1-2", self.output())   # the links that are not a straight line
+
+    def test_notes_only_plans_the_song_without_its_game_sounds_and_unticking_brings_them_back(self):
+        self.studio_song()
+        self.addCleanup(musicnote.notes_only_var.set, False)
+        musicnote.notes_only_btn.invoke()
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.56])   # no door, no jet, no delays for them
+        self.assertEqual([n for n in musicnote.note_buttons if n not in musicnote.NOTE_NAMES], [])
+        self.assertIn("Notes only: 3 game sound(s) left out", self.output())
+        self.assertNotIn("Game items", self.output())
+        self.assertNotIn("normal mode", self.output())
+        musicnote.notes_only_btn.invoke()
+        self.assertEqual(len(musicnote.chain), 6)
+        self.assertIn("Game items (3)", self.output())
+
+    def test_notes_only_cannot_be_ticked_during_a_run_and_is_saved(self):
+        self.studio_song()
+        musicnote.is_running = True
+        musicnote.notes_only_btn.invoke()
+        self.assertEqual((musicnote.notes_only_var.get(), len(musicnote.chain)), (False, 6))
+        self.assertIn("notes_only", musicnote._saved_vars())
 
     def test_item_points_come_back_after_a_restart(self):
         self.studio_song()
