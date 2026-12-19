@@ -424,9 +424,12 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
     if items:
         output_text.insert(tk.END, f"Game items ({len(items)}): {', '.join(items)}\n")
-    if late:
-        output_text.insert(tk.END, f"Straight chain: {len(late)} note(s) play up to {max(late) / 100:.2f} s late "
-                                   "(too close to the one before); untick it for exact times\n")
+    if straight_var.get():
+        output_text.insert(tk.END, "Straight chain is on: one line left to right, " + (
+            f"{len(late)} note(s) play up to {max(late) / 100:.2f} s late (too close to the one before); "
+            "untick it for exact times\n" if late else "every note on time\n"))
+    elif all(c.to is None for c in chain):
+        output_text.insert(tk.END, "Chain: one straight line left to right, no extra links\n")
     if jets_out:
         output_text.insert(tk.END, f"Straight chain: {jets_out} jet(s) left out\n")
     if left_out:

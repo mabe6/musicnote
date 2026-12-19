@@ -1339,6 +1339,7 @@ class MacroTest(unittest.TestCase):
         musicnote.straight_btn.invoke()
         self.assertEqual(len(musicnote.chain), 6)
         self.assertNotIn("late", self.output())
+        self.assertNotIn("straight line", self.output())   # this one branches
 
     def test_straight_chain_and_repeats_switch_each_other_off(self):
         self.load_repeating(True)
@@ -1349,7 +1350,11 @@ class MacroTest(unittest.TestCase):
         self.assertFalse(musicnote.repeat_var.get())
         self.assertEqual({c.to for c in musicnote.chain}, {None})
         self.assertGreater(len(musicnote.chain), short)
-        self.assertNotIn("late", self.output())   # nothing too close in this song
+        self.assertIn("Straight chain is on: one line left to right, every note on time", self.output())
+        musicnote.straight_btn.invoke()   # the song is such a line anyway
+        self.assertNotIn("Straight chain is on", self.output())
+        self.assertIn("Chain: one straight line left to right", self.output())
+        musicnote.straight_btn.invoke()
         musicnote.repeat_btn.invoke()
         self.assertFalse(musicnote.straight_var.get())
         self.assertEqual(len(musicnote.chain), short)
