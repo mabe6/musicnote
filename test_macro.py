@@ -1185,6 +1185,23 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(len(musicnote.chain), 6)
         self.assertIn("Game items (3)", self.output())
 
+    def test_the_log_gives_only_the_reasons_this_song_has_empty_delays_for(self):
+        def load(*notes):   # (tick at 100 t/s, instrument: 0 = note block, 16 = jet)
+            song = pynbs.new_file(tempo=100.0)
+            song.instruments = [pynbs.Instrument(16, "random jetsound", "")]
+            song.notes = [pynbs.Note(tick, 0, instrument, 45, pitch=100) for tick, instrument in notes]
+            path = os.path.join(tempfile.mkdtemp(), "empty.nbs")
+            song.save(path)
+            musicnote.load_song(path)
+            return next(line for line in self.output().splitlines() if line.startswith("Delay blocks needed"))
+        self.assertNotIn("empty", load((49, 0), (99, 0)))
+        self.assertIn("(1 empty: long gap)", load((49, 0), (1549, 0)))
+        self.assertIn("(1 empty: start)", load((49, 0), (50, 0)))
+        self.assertIn("(1 empty: jet)", load((49, 0), (299, 16)))
+        self.assertIn("(3 empty: start, long gap, jet)", load((49, 0), (50, 0), (1549, 0), (1849, 16)))
+        self.load_repeating(True)
+        self.assertIn("(2 empty: repeats)", self.output())
+
     def test_notes_only_cannot_be_ticked_during_a_run_and_is_saved(self):
         self.studio_song()
         musicnote.is_running = True

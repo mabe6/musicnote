@@ -363,6 +363,7 @@ def load_song(file_path):
                 keys_by_tick.setdefault(n.tick, []).append(name)
         new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, held)
         straight = len(new_chain)
+        why_empty = _why_empty(new_chain)
         if repeat_var.get():
             new_chain = timing.fold_repeats(new_chain, keys_by_tick)
     except Exception as e:
@@ -378,12 +379,14 @@ def load_song(file_path):
     compute_required_counts()
 
     fillers = sum(c.tick is None for c in chain)
+    if len(chain) < straight:
+        why_empty.append("repeats")
     used = [n if c == 1 else f"{n}x{c}" for n, c in required_counts.items() if c and n in NOTE_NAMES]
     items = [n if c == 1 else f"{n}x{c}" for n, c in required_counts.items() if c and n not in NOTE_NAMES]
     output_text.delete(1.0, tk.END)
     output_text.insert(tk.END, f"Loaded: {song_name}  |  tempo {tempo:g} t/s, {len(tempo_changes)} tempo change(s)\n")
     output_text.insert(tk.END, f"Delay blocks needed: {len(chain)}"
-                               f"{f' ({fillers} empty: long gaps, repeats, jets or the start)' if fillers else ''}"
+                               f"{f" ({fillers} empty: {', '.join(why_empty)})" if fillers else ''}"
                                f"  |  connections: {sum(len(b.cells) for b in timing.plan_batches(chain, notes_by_tick))}\n")
     if len(chain) < straight:
         output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}).\n")
@@ -413,6 +416,13 @@ def load_song(file_path):
     refresh_next()
     refresh_colour_window()  # the delay times listed there are the new song's
     save_all()
+
+def _why_empty(plain):
+    """Why the chain (before Repeats) has delays without a note: ['start', 'long gap', 'jet'], only those it has."""
+    empty = {i for i, cell in enumerate(plain) if cell.tick is None}
+    jets = {a for a, b in timing.chain_edges(plain) if isinstance(plain[b].tick, tuple)}
+    return [why for why, cells in (("start", empty & {0}), ("long gap", empty - jets - {0}),
+                                   ("jet", empty & jets - {0})) if cells]
 
 def _numbers(cells):
     """'2 and 15-24': delay numbers of these cells, runs of consecutive ones as a range."""
