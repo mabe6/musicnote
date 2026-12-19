@@ -38,7 +38,7 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
 ## Options
 
-- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay** (step 7).
+- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. It also works for parts with notes 0.01 s apart. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay** (step 7). Turn it on before you chain the delays: the last delays of the grid (the last `delay 81-120 -> nothing` line) are the repeated parts, so leave them unchained in step 2 and you don't have to fix them.
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
 - **Always on top**, **Save log file**.

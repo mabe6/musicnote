@@ -361,9 +361,18 @@ class FoldRepeatsTest(unittest.TestCase):
         self.assertEqual(sum(c.tick is None for c in folded), 2)   # the first and third play are far enough apart: 5 s
         self.assertEqual([c.tick for c in folded[2:7]], list(range(6, 11)))   # the middle one stays a plain chain
 
-    def test_a_phrase_longer_than_the_longest_delay_stays(self):
-        notes, chain = song([50], P * 3, Q, P * 3, [51], tempo=1.0)   # 15 s
-        self.assertEqual(timing.fold_repeats(chain, notes, 5), chain)
+    def test_a_phrase_longer_than_the_longest_delay_is_built_in_parts_that_fit(self):
+        long = [34 + n % 23 for n in range(40)]   # 40 different-enough notes, 0.5 s apart: 20 s
+        keys = [50] + long + Q + long + [51]
+        times = [50 * (n + 1) for n in range(len(keys))]
+        chain, folded = self.check_fast(times, keys)
+        self.assertLess(len(folded), len(chain) - 30)
+
+    def test_a_loop_played_over_and_over_without_a_break_is_built_from_shorter_parts(self):
+        # the whole loop would start again while its delays are busy, a shorter part of it is free again by then
+        keys = [50] + (P + Q) * 6 + [51]
+        chain, folded = self.check_fast([50 * (n + 1) for n in range(len(keys))], keys)
+        self.assertLess(len(folded), len(chain) * 2 / 3)
 
     def test_a_phrase_at_the_very_start_has_nothing_to_start_it_and_stays(self):
         notes, chain = song(P, Q, R, S, P, [51], tempo=2.0)
@@ -386,6 +395,63 @@ class FoldRepeatsTest(unittest.TestCase):
         self.assertEqual(after, {t: before[t] for t in after})
         self.assertEqual(sorted(set(before) - set(after)), [25 * i for i in range(21, 26)])   # the second P's
         self.assertEqual(sum(c.to not in (None, ()) for c in folded), 3)   # the branch and the two starters of P
+
+    def plays(self, chain):
+        """Every (time in 0.01 s, tick, delays on the way) the game plays, a repeated part once per start."""
+        out, todo, played = {}, [(0, chain[0].value_cs, 1)], []
+        for a, b in timing.chain_edges(chain):
+            out.setdefault(a, []).append(b)
+        while todo:
+            i, t, hops = todo.pop()
+            if chain[i].tick is not None:
+                played.append((t, chain[i].tick, hops))
+            todo += [(j, t + chain[j].value_cs, hops + 1) for j in out.get(i, ())]
+        return played
+
+    def check_fast(self, times, keys, held=None, min_len=5):
+        """Plan and fold notes at these times (0.01 s); every note of the song must still play, at its time."""
+        notes = {t - 1: [k] for t, k in zip(times, keys)}
+        for key in held or {}:
+            notes[key] = [JET]
+        chain = timing.plan_chain(notes, 100.0, {}, held)
+        folded = timing.fold_repeats(chain, notes, min_len)
+
+        def heard(c):
+            return sorted((t, str(notes[tick])) for t, tick, _ in self.plays(c))
+        self.assertEqual(heard(folded), heard(chain))
+        self.assertTrue(all(5 <= c.value_cs <= 1000 for c in folded))
+        # the game adds ~3 ms per delay on the way: a later note never has fewer, so none overtakes an earlier one
+        hops = [h for _, tick, h in sorted(self.plays(folded), key=lambda p: (p[0], p[2])) if not isinstance(tick, tuple)]
+        self.assertEqual(hops, sorted(hops))
+        return chain, folded
+
+    def test_a_repeated_part_full_of_notes_10_ms_apart_is_built_once(self):
+        run = [0, 1, 2, 3, 4, 30, 31, 60, 61, 62]
+        times = [50] + [100 + t for t in run] + [450] + [500 + t for t in run] + [700]
+        chain, folded = self.check_fast(times, [50] + P + Q + [51] + P + Q + [52])
+        self.assertEqual(len(folded), 3 + 2 + 10)   # the notes of their own, a pause per play, the part once
+        self.assertLess(len(folded), len(chain))
+
+    def test_a_repeated_part_that_starts_or_goes_on_within_005_s_of_another_note_keeps_every_time(self):
+        run = [0, 2, 4, 20, 21, 40, 60, 61, 80, 82]
+        times = [50] + [52 + t for t in run] + [136, 400] + [402 + t for t in run] + [485, 700]
+        chain, folded = self.check_fast(times, [50] + P + Q + [51, 50] + P + Q + [52, 53])
+        self.assertLess(len(folded), len(chain))
+
+    def test_random_fast_songs_with_repeats_and_jets_keep_every_note_at_its_time(self):
+        rng, saved = random.Random(3), 0
+        for _ in range(60):
+            phrase = [(rng.randint(1, 30), rng.randint(33, 57)) for _ in range(12)]
+            times, keys, t = [], [], 5
+            for _ in range(5):
+                for gap, key in phrase + [(rng.randint(1, 300), rng.randint(33, 57)) for _ in range(rng.randint(1, 8))]:
+                    t += gap
+                    times.append(t)
+                    keys.append(key)
+            held = {(rng.choice(times[10:]), n): rng.choice([5, 30, 200]) for n in range(2)}
+            chain, folded = self.check_fast(times, keys, held)
+            saved += len(chain) - len(folded)
+        self.assertGreater(saved, 0)
 
     def test_the_end_of_the_main_line_links_to_nothing_and_every_delay_is_in_the_game_range(self):
         notes, chain = song([50], P, Q, R, S, P, [51], tempo=2.0)

@@ -231,13 +231,14 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   nuty fragmentu mają tę samą wartość i startują razem, więc kończą się razem w KAŻDYM modelu narzutu gry (ok. 3 ms na delay),
   a każda nuta ma narzut jednego delaya: nic nie trzeba dodawać ani mierzyć. Czasy nut jak w prostym łańcuchu (cell_times,
   test_timing.FoldRepeatsTest). Opiera się na faktach: kilka wejść = LUB, delay → delay w dowolną stronę, jeden delay odpala wiele.
-- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
+- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 chwil z nutami, równe odstępami i nutami, bez nakładania, longest first,
   skrót kroczący), timing.fold_repeats, Cell.to (numery odpalanych delayów; None = następny w siatce, () = nic),
   timing.chain_edges (jedyne źródło połączeń delay → delay; używa go Fix), cell_times idzie po połączeniach.
   Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Warunki składania: fragment trwa najwyżej
-  DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu; dłuższe zostają zwykłymi komórkami) i kolejne zagranie zaczyna
+  DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu) i kolejne zagranie zaczyna
   się najwcześniej po 2 x czas fragmentu od poprzedniego (ZAŁOŻENIE: delay jest zajęty przez swoją wartość po odpaleniu, więc
-  wcześniejsze zagranie zgubiłoby nuty; bliższe zagranie zostaje zwykłymi komórkami; nie sprawdzone w grze).
+  wcześniejsze zagranie zgubiłoby nuty; nie sprawdzone w grze). Od 2026-12-19 powtórka, która tego nie spełnia (dłuższa niż
+  10 s albo pętla grana bez przerwy), składa się z krótszych fragmentów; wcześniej odpadała cała.
 - GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
   Po wczytaniu raport wypisuje "delay N -> a and b" dla każdej komórki, której łącza różnią się od prostej linii
   (tabela też). Użytkownik stawia łańcuch jak zawsze po kolei, a potem uruchamia Fix na wypisanych delayach (Fix łączy
@@ -297,8 +298,15 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Raport po wczytaniu: "The chain is not one straight line ...: after Make Song, run Fix on each" + linie "delay N -> a-b" /
   "delay N -> nothing" (jak przy Repeats, teraz zawsze, gdy jakieś Cell.to nie jest None); koniec Make Song przypomina
   "Now run Fix on delay ...". Fix PO Make Song (Fix łączy też nuty, a Make Song klikający połączoną parę ją rozłącza).
-- fold_repeats na łańcuchu z rozgałęzieniami: składa tylko proste odcinki (każda komórka bez własnego `to` i odpalana tylko
-  przez poprzednią w siatce), a `to` reszty łańcucha przenumerowuje; czasy z cell_times.
+- Repeats z nutami co 0,01 s (2026-12-19, prośba użytkownika): fold_repeats szuka powtórek w kolejności czasu (nie siatki), wyjmuje
+  fragmenty jako gwiazdy i resztę łączy tym samym kodem co plan_chain (timing._connect). Gdy fragment zaczyna się < 0,05 s po
+  poprzedniej nucie, odpala go dodatkowy pusty delay 0,05 s przed nim. Nie składa chwil, w których startuje jet.
+  Sprawdzone (tylko plan, nie w grze) na 162 piosenkach (Music/*.mid przez studio + Songs/*.nbs): każde zagranie każdej nuty w tej
+  samej setnej co bez Repeats, żaden delay nie jest odpalany, gdy jest zajęty; delaye razem 139401 bez Repeats, 131532 stare
+  Repeats, 121805 nowe; 82 piosenki mają mniej niż przy starych, żadna więcej. Plan piosenki zbudowanej w grze ze starymi
+  Repeats może być inny (numery delayów i postęp się nie zgodzą).
+- Delaye fragmentów stoją na końcu siatki i niczego nie odpalają: najlepiej w ogóle nie łączyć ich w łańcuch (README),
+  inaczej trzeba Fix na każdym.
 - Przedmioty z gry: notes_by_tick trzyma dla nich nazwę ("door wooden F#12"), dla bloku nuty klucz (int); note_name
   przepuszcza nazwę. required_counts = 25 nut, potem przedmioty piosenki (alfabetycznie); przyciski punktów przedmiotów
   (show_item_buttons, ramka pod nutami) tworzy wczytanie piosenki; F5 łapie je po nutach; punkty zapisują się jak nuty
