@@ -359,7 +359,7 @@ def load_song(file_path):
         custom = {16 + i: getattr(inst, 'name', '') for i, inst in enumerate(song.instruments)}
         changer_ids = {i for i, name in custom.items() if name == 'Tempo Changer'}
         tempo_changes = {n.tick: n.pitch / 15.0 for n in song.notes if n.instrument in changer_ids}
-        keys_by_tick, held, skipped, left_out = {}, {}, 0, 0
+        keys_by_tick, held, skipped, left_out, jets_out = {}, {}, 0, 0, 0
         for n in song.notes:
             if n.instrument in changer_ids:
                 continue
@@ -370,6 +370,9 @@ def load_song(file_path):
             if not timing.NOTE_MIN <= n.key <= timing.NOTE_MAX:
                 skipped += 1
                 continue
+            if item in timing.HELD and straight_var.get():  # a jet needs a delay beside the line
+                jets_out += 1
+                continue
             name = f"{item} {timing.note_name(n.key)}" if item else n.key
             if item in timing.HELD:  # the jet sounds while its delay is on: a delay of its own, length in fine pitch
                 key = (n.tick, len(held))
@@ -377,10 +380,11 @@ def load_song(file_path):
                 keys_by_tick[key] = [name]
             else:
                 keys_by_tick.setdefault(n.tick, []).append(name)
-        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, held)
+        new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, held, straight_var.get())
+        late = [cs for cs in timing.late_cs(new_chain, tempo, tempo_changes) if cs] if straight_var.get() else []
         straight = len(new_chain)
         why_empty = _why_empty(new_chain)
-        if repeat_var.get():
+        if repeat_var.get() and not straight_var.get():
             new_chain = timing.fold_repeats(new_chain, keys_by_tick)
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
@@ -420,6 +424,11 @@ def load_song(file_path):
     output_text.insert(tk.END, f"Notes used ({len(used)}): {', '.join(used)}\n")
     if items:
         output_text.insert(tk.END, f"Game items ({len(items)}): {', '.join(items)}\n")
+    if late:
+        output_text.insert(tk.END, f"Straight chain: {len(late)} note(s) play up to {max(late) / 100:.2f} s late "
+                                   "(too close to the one before); untick it for exact times\n")
+    if jets_out:
+        output_text.insert(tk.END, f"Straight chain: {jets_out} jet(s) left out\n")
     if left_out:
         output_text.insert(tk.END, f"Notes only: {left_out} game sound(s) left out\n")
     if skipped:
@@ -956,7 +965,7 @@ def _saved_vars():
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
-            "notes_only": notes_only_var,
+            "notes_only": notes_only_var, "straight": straight_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
             "dot_size": dot_size_var}
 
@@ -1762,6 +1771,7 @@ skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 3 / 4 / 6
 repeat_var = tk.BooleanVar(value=False)     # on: a repeated phrase is built once and started from each place
+straight_var = tk.BooleanVar(value=False)   # on: always one line left to right (no branches, jets or repeats)
 notes_only_var = tk.BooleanVar(value=False)  # on: the song is planned without its game sounds (items, jets)
 log_enabled_var = tk.BooleanVar(value=False)
 always_on_top_var = tk.BooleanVar(value=False)
@@ -1787,11 +1797,15 @@ def show_advanced():
         for box in (advanced_frame, *start_at_boxes):
             box.grid() if advanced_var.get() else box.grid_remove()
 
-def plan_option_changed(name, var):
-    """Repeats / Notes only change the chain, so the loaded song is planned again."""
+def plan_option_changed(name, var, instead_of=None):
+    """Repeats / Straight chain / Notes only change the chain, so the loaded song is planned again. instead_of: the option
+    that cannot be on together with this one."""
     if _warn_if_run_active(f"change {name}"):
         var.set(not var.get())
-    elif saved["song_path"]:
+        return
+    if instead_of is not None and var.get():
+        instead_of.set(False)
+    if saved["song_path"]:
         load_song(saved["song_path"])
 
 hint_var = tk.StringVar()
@@ -1803,11 +1817,14 @@ tk.Button(run_box, text="Load NBS", width=14, command=load_nbs).grid(row=0, colu
 plan_options = tk.Frame(run_box)
 plan_options.grid(row=0, column=1, columnspan=2, sticky="w", padx=8)
 repeat_btn = tk.Checkbutton(plan_options, text="Repeats (build a repeated part only once)", variable=repeat_var,
-                            command=lambda: plan_option_changed("Repeats", repeat_var))
-repeat_btn.pack(side="left")
+                            command=lambda: plan_option_changed("Repeats", repeat_var, straight_var))
+repeat_btn.grid(row=1, column=0, sticky="w")
+straight_btn = tk.Checkbutton(plan_options, text="Straight chain (only left to right, easiest to build)", variable=straight_var,
+                              command=lambda: plan_option_changed("Straight chain", straight_var, repeat_var))
+straight_btn.grid(row=0, column=0, columnspan=2, sticky="w")
 notes_only_btn = tk.Checkbutton(plan_options, text="Notes only (skip game sounds)", variable=notes_only_var,
                                 command=lambda: plan_option_changed("Notes only", notes_only_var))
-notes_only_btn.pack(side="left", padx=(8, 0))
+notes_only_btn.grid(row=1, column=1, sticky="w", padx=(8, 0))
 buttons = []
 start_at_boxes = []  # "start at delay" fields: Advanced only
 for line, (part, title, progress_var, from_var) in enumerate((("build", "Make Song", build_progress_var, make_from_var),

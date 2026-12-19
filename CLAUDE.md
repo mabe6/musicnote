@@ -242,7 +242,13 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   czekania przed Unbind block) zostawił piosenkę złą; różnica to pewnie to czekanie, ale nie zmierzone. Wniosek ze słuchu, nie z
   odczytu: jeden Unbind dla wielu delayów i wiele delayów do jednego działają. Dalej NIE sprawdzone w grze: pierwszy
   krok Make Song (te same kliki co Fix), nuty co 0,01 s, przedmioty z gry, jety.
-- Exe (2026-12-19): dist/music_macro_v3.0.exe = commit 000d809 (to samo co test v9); starsze i testowe w dist/old.
+- Exe (2026-12-19): dist/music_macro_v3.0.exe = najnowsza wersja (z "Straight chain"); starsze i testowe w dist/old.
+
+- "Straight chain" (2026-12-19, prośba użytkownika: "opcja jak dawniej od lewej do prawej", szybkość i tutoriale): pole nad
+  Repeats, zapisywane, domyślnie wyłączone; wyklucza się z Repeats (włączenie jednego wyłącza drugie). plan_chain(straight=True):
+  nuty bliżej niż 0,05 s co 0,05 s, następne przerwy odrabiają; jety pominięte; Cell.to zawsze None. Log pisze, ile nut jest
+  spóźnionych i najwięcej o ile. Piosenka bez nut < 0,05 s ma bez Repeats ten sam plan w obu trybach. Na 163 piosenkach
+  (tylko plan): 102 są proste bez tej opcji; gęste pliki (Rush E) spóźniają się o dziesiątki sekund.
 
 - "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
   narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,

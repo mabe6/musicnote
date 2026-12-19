@@ -507,5 +507,18 @@ class WaitTest(unittest.TestCase):
         self.assertAlmostEqual(timing.wait_after_note(0.5, 0.001, 0.0001, 300, 2000), 1.0)
 
 
+class StraightChainTest(unittest.TestCase):
+    def test_close_notes_are_0_05_s_apart_and_the_next_gap_makes_up_for_it(self):
+        notes = {t: [45] for t in (0, 1, 2, 3, 49, 2049)}   # 100 t/s: 0.01, 0.02, 0.03, 0.04, 0.50 and 20.50 s
+        chain = timing.plan_chain(notes, 100.0, {}, straight=True)
+        self.assertEqual({c.to for c in chain}, {None})
+        self.assertEqual([c.value_cs for c in chain], [5, 5, 5, 5, 34, 1000, 1000])   # all 0.04 s later: the start
+        self.assertEqual(timing.late_cs(chain, 100.0, {}), [0, 4, 8, 12, 0, 0])
+
+    def test_a_song_without_close_notes_is_the_same_either_way(self):
+        notes = {t: [45] for t in range(0, 400, 5)}
+        self.assertEqual(timing.plan_chain(notes, 100.0, {5: 90.0}, straight=True), timing.plan_chain(notes, 100.0, {5: 90.0}))
+
+
 if __name__ == "__main__":
     unittest.main()

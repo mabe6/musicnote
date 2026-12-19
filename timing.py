@@ -46,7 +46,12 @@ HELD = {"random jetsound"}   # game items that sound while their delay is on (th
 HOLD_CS = 100                 # a jet's length when the file has none (the studio's song.HOLD)
 
 
-def plan_chain(notes_by_tick, tempo, tempo_changes, held=None):
+def _at(tick, tempo, tempo_changes):
+    """Czas nuty ticka w setnych s: koniec ticka, zaokrąglony od początku piosenki."""
+    return math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 + 0.5)
+
+
+def plan_chain(notes_by_tick, tempo, tempo_changes, held=None, straight=False):
     """Komórki łańcucha w kolejności siatki, tak jak buduje je studio (babft_note_studio song.plan).
 
     Czas nuty ticka t = song_time(t + 1), zaokrąglony od początku piosenki (pierwszy delay liczy też tick 0). Każdy delay
@@ -58,16 +63,18 @@ def plan_chain(notes_by_tick, tempo, tempo_changes, held=None):
     więc ma własny delay w trybie normalnym (nie Legacy) o wartości = długość, odpalany przez delay łańcucha w chwili
     czas − długość (pusty, jeśli tam nie ma nuty). Za długi jet na początku = piosenka startuje później po przycisku.
     Siatka trzyma razem delaye, które odpalają się po kolei, więc mało łączy różni się od prostej linii (Cell.to).
+    straight (bez jetów): zawsze jedna prosta linia; nuty bliżej niż 0,05 s grają co 0,05 s, a nadwyżkę odrabiają
+    następne przerwy.
     """
     held = held or {}
 
     def at(key):
-        return math.floor(song_time((key if key not in held else key[0]) + 1, tempo, tempo_changes) * 100 + 0.5)
+        return _at(key if key not in held else key[0], tempo, tempo_changes)
 
-    ticks = {}  # time -> ticks that play then
-    for key, keys in notes_by_tick.items():
-        if keys and key not in held:
-            ticks.setdefault(at(key), []).append(key)
+    ticks, last = {}, -DELAY_MIN_CS  # time -> ticks that play then
+    for key in sorted(key for key, keys in notes_by_tick.items() if keys and key not in held):
+        last = max(at(key), last + DELAY_MIN_CS) if straight else at(key)
+        ticks.setdefault(last, []).append(key)
     jets = [(key, at(key), held[key]) for key in sorted(held, key=lambda key: (at(key), key))]
     return _connect(ticks, jets)
 
@@ -130,6 +137,13 @@ def _grid_order(cells, parents):
         straight = [new + 1] if new + 1 < len(order) else []
         chain.append(cells[old]._replace(to=None if kids == straight else tuple(kids)))
     return chain
+
+
+def late_cs(chain, tempo, tempo_changes):
+    """O ile setnych s później niż w piosence, licząc od pierwszej nuty, gra każdy delay z nutami (plan_chain straight)."""
+    late = [round(time * 100) - _at(cell.tick, tempo, tempo_changes)
+            for time, cell in zip(cell_times(chain), chain) if cell.tick is not None]
+    return [cs - late[0] for cs in late]
 
 
 def held_cells(chain):

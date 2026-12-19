@@ -38,6 +38,7 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
 ## Options
 
+- **Straight chain:** always plans one line of delays from left to right, with no other links: the fastest to build and the easiest to show in a tutorial. A song with no notes under 0.05 s apart (and Repeats off) is such a line anyway, with the same times. Otherwise notes that are too close play 0.05 s apart and the next gaps make up for it; the log says how many notes are late and by how much. Very dense songs get far too slow this way. Jets are left out. It cannot be on together with Repeats.
 - **Repeats:** builds a repeated part of the song only once, so you need fewer delays. It also works for parts with notes 0.01 s apart. Chain all delays left to right as always: **Make Song** links the repeated parts for you. Turn it on before Make Song; the log says how many delays it saves.
 - **Notes only (skip game sounds):** plans the song without its game sounds and jets, so you need no items and no delays for them.
 - **Colours...:** change the colour of any delay time.

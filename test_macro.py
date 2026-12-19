@@ -1322,6 +1322,43 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(len(musicnote.chain), 6)
         self.assertIn("Game items (3)", self.output())
 
+    def test_straight_chain_is_one_line_left_to_right_whatever_the_song_has(self):
+        self.studio_song()   # notes 0.01 s apart and a jet: both branch
+        self.addCleanup(musicnote.straight_var.set, False)
+        musicnote.straight_btn.invoke()
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.6, 1.0])
+        self.assertEqual({c.to for c in musicnote.chain}, {None})
+        for said in ("1 note(s) play up to 0.04 s late", "1 jet(s) left out"):
+            self.assertIn(said, self.output())
+        for not_said in ("Make Song links them", "normal mode", "empty"):
+            self.assertNotIn(not_said, self.output())
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.check_make_song()
+        self.assertNotIn(UNBIND, self.clicks())
+        musicnote.straight_btn.invoke()
+        self.assertEqual(len(musicnote.chain), 6)
+        self.assertNotIn("late", self.output())
+
+    def test_straight_chain_and_repeats_switch_each_other_off(self):
+        self.load_repeating(True)
+        self.addCleanup(musicnote.straight_var.set, False)
+        self.addCleanup(musicnote.repeat_var.set, False)
+        short = len(musicnote.chain)
+        musicnote.straight_btn.invoke()
+        self.assertFalse(musicnote.repeat_var.get())
+        self.assertEqual({c.to for c in musicnote.chain}, {None})
+        self.assertGreater(len(musicnote.chain), short)
+        self.assertNotIn("late", self.output())   # nothing too close in this song
+        musicnote.repeat_btn.invoke()
+        self.assertFalse(musicnote.straight_var.get())
+        self.assertEqual(len(musicnote.chain), short)
+        self.assertIn("straight", musicnote._saved_vars())
+        musicnote.is_running = True
+        self.addCleanup(setattr, musicnote, "is_running", False)
+        musicnote.straight_btn.invoke()
+        self.assertEqual((musicnote.straight_var.get(), musicnote.repeat_var.get()), (False, True))
+
     def test_the_log_gives_only_the_reasons_this_song_has_empty_delays_for(self):
         def load(*notes):   # (tick at 100 t/s, instrument: 0 = note block, 16 = jet)
             song = pynbs.new_file(tempo=100.0)
