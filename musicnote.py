@@ -57,8 +57,8 @@ KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Ente
 frame_s = 1 / 30
 # ms after each note click; the old music+++ default (per delay / per connection terms come on top)
 DEFAULT_BASE_WAIT_MS = 100
-# ms: a tool opening / each step at the Delay time field and at Unbind block. 2000 and 600 left some delays at the game's 1 s
-DEFAULT_TOOL_WAIT_MS, DEFAULT_FIELD_WAIT_MS = 3000, 1000
+# ms: a tool opening / each step at the Delay time field and at Unbind block
+DEFAULT_TOOL_WAIT_MS, DEFAULT_FIELD_WAIT_MS = 2000, 600
 TARGET_BG = "#ffe08a"     # a point button waiting for F5
 SELECTED_BG = "#9be29b"   # the selected job
 save_id = None        # pending save of changed settings
@@ -405,7 +405,9 @@ def load_song(file_path):
                                f"{f" ({fillers} empty: {', '.join(why_empty)})" if fillers else ''}"
                                f"  |  connections: {sum(len(b.cells) for b in timing.plan_batches(chain, notes_by_tick))}\n")
     if len(chain) < straight:
-        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}).\n")
+        output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
+                                   "Its long delays are the pause while the repeated part plays from the end of the grid; "
+                                   "turn Repeats off before building if you do not want them.\n")
     if any(c.to is not None for c in chain):
         output_text.insert(tk.END, "Repeats, or notes under 0.05 s apart: chain the delays left to right as always. "
                                    "These work differently, Make Song links them for you:\n")
@@ -952,7 +954,7 @@ def _ask_where_to_build():
 def _saved_vars():
     return {"fps": expected_fps_var, "base_ms": wait_base_var,
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
-            "tool_open_ms": delay_tool_wait_var, "field_wait_ms": value_field_wait_var,
+            "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
             "notes_only": notes_only_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
@@ -1019,11 +1021,6 @@ def restore_state():
     for name, var in _saved_vars().items():
         if name in saved["settings"]:
             var.set(saved["settings"][name])
-    for old, new, var, default in (("tool6_open_ms", "tool_open_ms", delay_tool_wait_var, DEFAULT_TOOL_WAIT_MS),
-                                   ("value_wait_ms", "field_wait_ms", value_field_wait_var, DEFAULT_FIELD_WAIT_MS)):
-        waited = saved["settings"].get(old)  # until 2026-12-19 the defaults were too short: keep only a longer wait
-        if new not in saved["settings"]:
-            var.set(max(waited, default) if type(waited) in (int, float) else default)
     saved_colours = saved["settings"].get("paint_colours")  # a damaged one must not cost the saved points
     colour_choice.clear()
     if valid_colour_choice(saved_colours):

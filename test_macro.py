@@ -313,22 +313,13 @@ class MacroTest(unittest.TestCase):
             job(self.settings)
             self.assertEqual(self.inputs()[:2], [("key", "4"), ("wait", 3.0)])
 
-    def test_too_short_waits_saved_by_an_older_version_are_raised_once(self):
-        def restored(**saved_settings):
-            state = checkpoint.default_state()
-            state["settings"].update(saved_settings)
-            checkpoint.save_state(musicnote.STATE_PATH, state)
-            musicnote.restore_state()
-            return musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()
-        self.addCleanup(musicnote.delay_tool_wait_var.set, 3000)
-        self.addCleanup(musicnote.value_field_wait_var.set, 1000)
-        self.assertEqual(restored(tool6_open_ms=2000, value_wait_ms=600), (3000, 1000))
-        self.assertEqual(restored(tool6_open_ms=5000, value_wait_ms=1500), (5000, 1500))
-        musicnote.delay_tool_wait_var.set(2500)   # the player's own choice from now on
-        musicnote.value_field_wait_var.set(700)
-        musicnote.save_all()
+    def test_the_tool_waits_are_the_ones_that_worked_in_game_also_after_the_version_that_raised_them(self):
+        state = checkpoint.default_state()
+        state["settings"].update(tool6_open_ms=2000, value_wait_ms=600, tool_open_ms=3000, field_wait_ms=1000)
+        checkpoint.save_state(musicnote.STATE_PATH, state)
         musicnote.restore_state()
-        self.assertEqual((musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()), (2500, 700))
+        self.assertEqual((musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()), (2000, 600))
+        self.assertEqual((musicnote.DEFAULT_TOOL_WAIT_MS, musicnote.DEFAULT_FIELD_WAIT_MS), (2000, 600))
 
     def test_delay_tool_with_open_tool_equips_waits_and_puts_it_away(self):
         self.settings["open_tool"] = True
@@ -558,8 +549,8 @@ class MacroTest(unittest.TestCase):
         self.assertEqual((settings["base_s"], settings["tool6_open_s"], settings["value_wait_s"]),
                          (0.25, 1.5, 0.4))
         musicnote.wait_base_var.set(100)
-        musicnote.delay_tool_wait_var.set(3000)
-        musicnote.value_field_wait_var.set(1000)
+        musicnote.delay_tool_wait_var.set(2000)
+        musicnote.value_field_wait_var.set(600)
 
     def test_default_wait_after_a_note_is_short(self):
         self.assertEqual(musicnote.DEFAULT_BASE_WAIT_MS, 100)
@@ -1233,6 +1224,7 @@ class MacroTest(unittest.TestCase):
     def test_make_song_links_the_repeats_itself_on_a_chain_laid_left_to_right(self):
         self.load_repeating(True)
         self.assertIn("Make Song links them for you", self.output())
+        self.assertIn("pause while the repeated part plays", self.output())
         self.check_make_song()
         self.assertNotIn("run Fix", self.output())
         self.assertEqual(self.clicks().count(UNBIND), 1)   # all of them at once

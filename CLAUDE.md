@@ -227,12 +227,16 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   wychodzi poza ekran. Układ głównego okna to grid: miejsce bierze i oddaje tylko log.
 
 - Czekania w panelach narzędzi (2026-12-19, zgłoszenie użytkownika z gry: część delayów została z 1 s, czyli z wartością gry,
-  gdy czas się nie wpisze albo wpadnie litera). "Wait at each time field / Unbind step" (domyślnie 1000 ms zamiast 600) działa
+  gdy czas się nie wpisze albo wpadnie litera). "Wait at each time field / Unbind step" (domyślnie 600 ms) działa
   po przełączeniu narzędzia 6, przed polem czasu, po kliknięciu w pole, po Enterze oraz przed i po Unbind block; przed polem, po
-  Enterze i przy Unbind dochodzi "per delay in the batch" za każdy zaznaczony delay. "Wait for a tool to open" (3000 zamiast
-  2000) także dla narzędzia 4. Wklejanie: Ctrl trzymany pełne klatki wokół V (wysłane naraz mogło wpisać samo "v"). Stare
-  zapisane wartości (tool6_open_ms, value_wait_ms) są raz podnoszone do nowych domyślnych; nowe klucze: tool_open_ms,
-  field_wait_ms. Który krok gubił wartość, NIE zmierzone; pojedynczych pominiętych klików w delay czekanie nie naprawi.
+  Enterze i przy Unbind dochodzi "per delay in the batch" za każdy zaznaczony delay. "Wait for a tool to open" (2000)
+  także dla narzędzia 4. Wklejanie: Ctrl trzymany pełne klatki wokół V (wysłane naraz mogło wpisać samo "v"). Na
+  kilka godzin domyślne były 3000 / 1000; użytkownik po teście: "wcześniejsze ustawienia tool 6 były dobre", więc wróciły.
+  Pojedynczych pominiętych klików w delay czekanie nie naprawi.
+- Długie delaye przy Repeats (2026-12-19): użytkownik wziął 1,93 s za błąd narzędzia 6, a to przerwa linii głównej na czas
+  fragmentu z końca siatki (log Repeats teraz to mówi). Przejście zbudowanej piosenki na wersję bez Repeats: Clear Song,
+  wyłączyć Repeats, Make Song, Set Delays, na końcu Fix na delayach ze STAREJ listy łączy (Make Song prostej piosenki nie rusza
+  łączy delayów, a Fix przed nim zrobiłby nuty, które Make Song by rozłączył). Sprawdzone w symulacji, nie w grze.
 
 - "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
   narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
