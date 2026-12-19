@@ -303,7 +303,12 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   najpierw, więc siatka jest prawie w kolejności czasu). Łącze inne niż prosta linia ma tylko delay, który odpala więcej
   niż jeden albo kończy ciąg: Megalovania 4 delaye do Fix (w kolejności czasu jak w tabeli studia byłoby 28, bo rozgałęzienie
   daje dwa przeplecione ciągi). Numery delayów makra mogą się więc różnić od tabeli delayów studia.
-- Raport po wczytaniu: "The chain is not one straight line ...: after Make Song, run Fix on each" + linie "delay N -> a-b" /
+- Łącza spoza prostej linii robi Make Song (2026-12-19, timing.odd_links, link_delays): PIERWSZY krok, zanim połączy nuty.
+  Odpina (Unbind block) delaye, które odpala coś innego niż poprzedni w siatce, i robi każde łącze planu, które ich dotyczy;
+  użytkownik układa łańcuch jak zawsze, po kolei. Powód: test w grze 2026-12-19 (1068 delayów, Repeats): użytkownik nie
+  uruchomił Fixa z listy w logu, więc fragmenty nie grały, a główna linia czekała 1,45-2,29 s w ciszy ("okropne przerwy").
+  Ręczny krok po budowie to zły pomysł. Sprawdzone testem udającym grę (test_macro.play_in_game), w grze jeszcze nie.
+- (Przed 2026-12-19) raport: "The chain is not one straight line ...: after Make Song, run Fix on each" + linie "delay N -> a-b" /
   "delay N -> nothing" (jak przy Repeats, teraz zawsze, gdy jakieś Cell.to nie jest None); koniec Make Song przypomina
   "Now run Fix on delay ...". Fix PO Make Song (Fix łączy też nuty, a Make Song klikający połączoną parę ją rozłącza).
 - Repeats z nutami co 0,01 s (2026-12-19, prośba użytkownika): fold_repeats szuka powtórek w kolejności czasu (nie siatki), wyjmuje
@@ -313,8 +318,7 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   samej setnej co bez Repeats, żaden delay nie jest odpalany, gdy jest zajęty; delaye razem 139401 bez Repeats, 131532 stare
   Repeats, 121805 nowe; 82 piosenki mają mniej niż przy starych, żadna więcej. Plan piosenki zbudowanej w grze ze starymi
   Repeats może być inny (numery delayów i postęp się nie zgodzą).
-- Delaye fragmentów stoją na końcu siatki i niczego nie odpalają: najlepiej w ogóle nie łączyć ich w łańcuch (README),
-  inaczej trzeba Fix na każdym.
+- Delaye fragmentów stoją na końcu siatki i niczego nie odpalają: czy są połączone w łańcuch, czy nie, Make Song to poprawi.
 - Przedmioty z gry: notes_by_tick trzyma dla nich nazwę ("door wooden F#12"), dla bloku nuty klucz (int); note_name
   przepuszcza nazwę. required_counts = 25 nut, potem przedmioty piosenki (alfabetycznie); przyciski punktów przedmiotów
   (show_item_buttons, ramka pod nutami) tworzy wczytanie piosenki; F5 łapie je po nutach; punkty zapisują się jak nuty

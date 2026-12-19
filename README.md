@@ -28,8 +28,8 @@ The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookie
 3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note. A song with game sounds (see [Songs](#songs)) also lists items such as `door wooden F#12: 0/1`: place one of that item for each button.
 4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block, then each item. The line at the top of the window says what comes next.
 5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off. If single dots still miss their blocks, tick **Move red dots with the mouse** and drag each one onto its delay block (setting a corner again puts all dots back).
-6. **Make Song** (tool 4) → press F6 in Roblox.
-7. If the log says **"The chain is not one straight line"**, run **Fix delay** on the delays it lists (or link them by hand). You can type them all at once, e.g. `1-100,102,103`: `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
+6. **Make Song** (tool 4) → press F6 in Roblox. It starts with the delays that do not simply start the next one (the log lists them: repeats and notes under 0.05 s apart) and links them for you, then it connects the notes.
+7. If a delay still sounds wrong, run **Fix delay** on it. You can type several at once, e.g. `1-100,102,103`. In the log, `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
 8. **Set Delays** (tool 6) → press F6.
 9. If the log lists **jets**, switch those delays from Legacy to the normal mode by hand: a jet sounds as long as its delay is on.
 10. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
@@ -38,7 +38,7 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
 ## Options
 
-- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. It also works for parts with notes 0.01 s apart. The chain is then not one straight line: the log lists the delays to connect by hand or with **Fix delay** (step 7). Turn it on before you chain the delays: the last delays of the grid (the last `delay 81-120 -> nothing` line) are the repeated parts, so leave them unchained in step 2 and you don't have to fix them.
+- **Repeats:** builds a repeated part of the song only once, so you need fewer delays. It also works for parts with notes 0.01 s apart. Chain all delays left to right as always: **Make Song** links the repeated parts for you. Turn it on before Make Song; the log says how many delays it saves.
 - **Notes only (skip game sounds):** plans the song without its game sounds and jets, so you need no items and no delays for them.
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.

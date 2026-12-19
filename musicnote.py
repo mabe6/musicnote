@@ -394,8 +394,8 @@ def load_song(file_path):
     if len(chain) < straight:
         output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}).\n")
     if any(c.to is not None for c in chain):
-        output_text.insert(tk.END, "The chain is not one straight line (repeats, or notes under 0.05 s apart): "
-                                   "after Make Song, run Fix on each of these or connect them by hand:\n")
+        output_text.insert(tk.END, "Repeats, or notes under 0.05 s apart: chain the delays left to right as always. "
+                                   "These work differently, Make Song links them for you:\n")
         for line in _link_lines():
             output_text.insert(tk.END, f"  {line}\n")
     jets = timing.held_cells(chain)
@@ -409,7 +409,7 @@ def load_song(file_path):
         output_text.insert(tk.END, f"Notes only: {left_out} game sound(s) left out\n")
     if skipped:
         output_text.insert(tk.END, f"Skipped {skipped} note(s) outside F#0..F#24\n")
-    output_text.insert(tk.END, f"Estimated: build ~{_estimate('build', timing.plan_batches(chain, notes_by_tick)):.0f} s, "
+    output_text.insert(tk.END, f"Estimated: build ~{_estimate('build', timing.plan_batches(chain, notes_by_tick)) + _link_estimate(1):.0f} s, "
                                f"set delays ~{_estimate('delays', timing.tool6_groups(chain)):.0f} s\n")
 
     update_mapping()
@@ -821,6 +821,12 @@ def _estimate(part, todo):
                                     _number(wait_per_100_conn_var) / 100000)
     return timing.delay_seconds(todo, frame, _number(value_field_wait_var) / 1000)
 
+def _link_estimate(first):
+    """Seconds Make Song from delay number `first` takes to link the delays that are not one straight line."""
+    loose, links = timing.odd_links(chain, first - 1)
+    return timing.link_seconds(len(loose) + len(links), 1 / max(1.0, _number(expected_fps_var)),
+                               _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000)
+
 def _delays_plan(first):
     """Set Delays from delay number `first`: value groups, plan id and how many groups are set."""
     plan_id = checkpoint.fingerprint((chain, first))
@@ -869,7 +875,7 @@ def refresh_progress(*_):
                 build_progress_var.set(f"{done}/{len(batches)} done  ·  ~{_estimate('build', batches[done:]):.0f} s left")
             else:
                 build_progress_var.set(f"{len(batches)} {'step' if len(batches) == 1 else 'steps'}  ·  "
-                                       f"~{_estimate('build', batches):.0f} s")
+                                       f"~{_estimate('build', batches) + _link_estimate(first):.0f} s")
 
     try:
         first = delays_from_var.get()
@@ -1350,6 +1356,33 @@ def paint_delays_thread(settings, _first=1):
 
 
 # ---------------- Play logic ----------------
+def link_delays(settings, first):
+    """Make Song's first step, while no note is connected yet: the links of repeats and of notes under 0.05 s apart, on a
+    chain the player laid left to right. Starting it over is safe: it unbinds first. False = paused."""
+    loose, links = timing.odd_links(chain, first - 1)
+    unbind = tool_gui_points()[0]
+    pairs = [(tick_positions[i], unbind) for i in loose] + [(tick_positions[a], tick_positions[b]) for a, b in links]
+    wait_s = timing.wait_after_note(settings["base_s"], settings["per_delay_ms"] / 1000, 0, 1, 0)
+    if pairs:
+        _log(f"Linking the delays that are not one straight line: {_numbers(loose)}\n")
+        log.info("link delays: unbind=%d links=%d", len(loose), len(links))
+    for n, (first_click, second_click) in enumerate(pairs, 1):
+        if pause_event.is_set():
+            _status(f"Paused while linking {n - 1}/{len(pairs)}  ·  F6 starts the links over")
+            _log("Paused while linking the delays. Press F6 in Roblox to start the links over: it is safe to repeat.\n")
+            return False
+        _status(f"Make Song: linking delays  {n}/{len(pairs)}\nF6 pause  ·  F7 stop", sticky=True)
+        try:
+            move_and_click_abs(*first_click)
+            move_and_click_abs(*second_click)
+            guard.wait(wait_s)
+        except Interrupted:
+            _log("Linking the delays was cut off: clear the selection in game (press 4 twice), then start Make Song "
+                 "again (safe to repeat).\n")
+            raise
+    return True
+
+
 def play_song_thread(settings, first=1):
     """Runs the Make Song build from delay number `first`, one batch (note, capture slot) at a time:
     click the batch's first delay, Ctrl-click the rest, release Ctrl, click the note, wait for the lag.
@@ -1364,6 +1397,9 @@ def play_song_thread(settings, first=1):
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     if settings["open_tool"]:
         equip_tool(4)
+    if done == 0 and not link_delays(settings, first):
+        _put_tool_away(settings, '4')
+        return
 
     for n, batch in enumerate(batches, 1):
         if n <= done:
@@ -1401,10 +1437,8 @@ def play_song_thread(settings, first=1):
 
     _put_tool_away(settings, '4')
     root.after(0, job_var.set, "delays")
-    links = [i for i, cell in enumerate(chain) if cell.to is not None]
-    fix = f" Now run Fix on delay {_numbers(links)} (the chain is not one straight line)." if links else ""
     _status("Build done\nTake tool 6, press F6 to set the delays")
-    _log(f"Build done.{fix} Set Delays is selected: take tool 6 and press F6.\n")
+    _log("Build done. Set Delays is selected: take tool 6 and press F6.\n")
 
 
 def clear_song_thread(settings, _first=1):

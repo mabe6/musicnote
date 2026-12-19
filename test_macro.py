@@ -1134,6 +1134,80 @@ class MacroTest(unittest.TestCase):
     def test_repeats_are_saved_with_the_other_settings(self):
         self.assertIn("repeat", musicnote._saved_vars())
 
+    def play_in_game(self, links):
+        """What the recorded clicks do to a grid with these delay -> delay links, as the game does it: click a delay, then
+        another block = connect them, or DISCONNECT them if they were; Ctrl adds delays; Unbind block empties a delay."""
+        links, notes, selected, ctrl = set(links), set(), [], False
+        cells = {tuple(round(v) for v in p): i for i, p in enumerate(musicnote.tick_positions)}
+        blocks = {p: (name, i) for name, points in musicnote.note_positions.items() for i, p in enumerate(points)}
+        for kind, what in self.inputs():
+            if kind != "click":
+                ctrl = {"down": True, "up": False}.get(kind, ctrl)
+            elif what == UNBIND:
+                gone, = selected
+                links = {pair for pair in links if gone not in pair}
+                notes = {pair for pair in notes if pair[0] != gone}
+                selected = []
+            elif what in cells and (ctrl or not selected):
+                selected.append(cells[what])
+            else:
+                target = links if what in cells else notes
+                for cell in selected:
+                    target ^= {(cell, cells.get(what, blocks.get(what)))}
+                selected = []
+        self.assertEqual(selected, [])
+        return links, notes
+
+    def planned_notes(self):
+        return {(cell, (b.note, b.slot)) for b in timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
+                for cell in b.cells}
+
+    def check_make_song(self):
+        """The player chained all delays left to right (or left the repeated part loose): Make Song does the rest."""
+        musicnote.update_mapping()
+        count = len(musicnote.chain)
+        for laid in ([(i, i + 1) for i in range(count - 1)], []):
+            laid = laid or [(a, b) for a, b in timing.chain_edges(musicnote.chain) if b == a + 1]
+            musicnote.saved["progress"].clear()
+            events.clear()
+            musicnote.play_song_thread(self.settings)
+            links, notes = self.play_in_game(laid)
+            self.assertEqual(links, set(timing.chain_edges(musicnote.chain)))
+            self.assertEqual(notes, self.planned_notes())
+
+    def test_make_song_links_the_repeats_itself_on_a_chain_laid_left_to_right(self):
+        self.load_repeating(True)
+        self.assertIn("Make Song links them for you", self.output())
+        self.check_make_song()
+        self.assertNotIn("run Fix", self.output())
+
+    def test_make_song_links_notes_001_s_apart_itself(self):
+        self.studio_song()
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.check_make_song()
+
+    def test_make_song_on_a_straight_song_starts_with_the_notes(self):
+        self.press_f6()
+        self.assertNotIn(UNBIND, self.clicks())
+
+    def test_make_song_stopped_while_linking_starts_the_links_over(self):
+        self.load_repeating(True)
+        musicnote.update_mapping()
+        chained = [(i, i + 1) for i in range(len(musicnote.chain) - 1)]
+        self.stop_after_clicks(31, musicnote.stop_event.set)   # halfway through a pair
+        musicnote.job_var.set("build")
+        self.press_f6()
+        self.assertIn("press 4 twice", self.output())
+        events.pop(next(i for i in reversed(range(len(events))) if events[i][0] == "click"))   # the player cleared it
+        links, _ = self.play_in_game(chained)
+        musicnote._send_input_mouse = self.mouse
+        events.clear()
+        musicnote.job_var.set("build")
+        self.press_f6()
+        links, notes = self.play_in_game(links)
+        self.assertEqual((links, notes), (set(timing.chain_edges(musicnote.chain)), self.planned_notes()))
+
     def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
         self.load_repeating(True)
         self.fix(12)   # the last of the 10 other notes: starts the pause and all 10 delays of the phrase
@@ -1185,7 +1259,6 @@ class MacroTest(unittest.TestCase):
         clicks = self.clicks()
         for cell, item in ((3, (40, 500)), (3, (50, 500)), (5, (60, 500))):
             self.assertEqual(clicks[clicks.index(item) - 1], cells[cell])
-        self.assertIn("Build done. Now run Fix on delay 1-2", self.output())   # the links that are not a straight line
 
     def test_notes_only_plans_the_song_without_its_game_sounds_and_unticking_brings_them_back(self):
         self.studio_song()

@@ -255,6 +255,18 @@ def chain_edges(chain):
             for j in (cell.to if cell.to is not None else ((i + 1,) if i + 1 < len(chain) else ()))]
 
 
+def odd_links(chain, first_cell=0):
+    """(delaye do odpięcia, łącza do zrobienia): co zmienić w łańcuchu połączonym po kolei, żeby był jak w planie.
+
+    Odpinamy każdy delay, który odpala coś innego niż poprzedni w siatce (z nim znika też złe łącze od poprzedniego), a
+    potem robimy raz każde łącze, które go dotyczy. Wynik nie zależy od tego, jak te delaye były połączone przedtem.
+    Delaya 1 (przycisk startu) to nigdy nie dotyczy. Tylko przed łączeniem nut: odpięcie zdejmuje też nuty.
+    """
+    edges = chain_edges(chain)
+    loose = {b for a, b in edges if b != a + 1 and b >= first_cell}
+    return sorted(loose), [(a, b) for a, b in edges if a in loose or b in loose]
+
+
 def plan_batches(chain, notes_by_tick, first_cell=0):
     """Partie (nuta, pozycja): komórki do zaznaczenia z Ctrl przed jednym klikiem w nutę.
 
@@ -473,6 +485,11 @@ def build_seconds(batches, frame_s, base_s, per_cell_s, per_connection_s):
     return sum((len(b.cells) + 1) * 3 * frame_s + (4 * frame_s if len(b.cells) > 1 else 0)
                + wait_after_note(base_s, per_cell_s, per_connection_s, len(b.cells), b.connections_before)
                for b in batches)
+
+
+def link_seconds(steps, frame_s, base_s, per_cell_s):
+    """Łączenie delayów spoza prostej linii: odpięcie albo łącze = 2 kliki i czekanie."""
+    return steps * (6 * frame_s + wait_after_note(base_s, per_cell_s, 0, 1, 0))
 
 
 def delay_seconds(groups, frame_s, value_wait_s):
