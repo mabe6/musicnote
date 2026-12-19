@@ -491,12 +491,13 @@ def build_seconds(batches, frame_s, base_s, per_cell_s, per_connection_s):
                for b in batches)
 
 
-def link_seconds(counts, frame_s, base_s, per_cell_s):
-    """Łączenie delayów spoza prostej linii; counts = ile delayów zaznacza każdy krok (jak partia w build_seconds)."""
-    return build_seconds([Batch("", 0, range(n), 0) for n in counts], frame_s, base_s, per_cell_s, 0)
+def link_seconds(counts, frame_s, base_s, per_cell_s, value_wait_s):
+    """Łączenie delayów spoza prostej linii; counts = ile delayów zaznacza każdy krok (jak partia w build_seconds).
+    Pierwszy krok to Unbind block: czekanie przed nim i po nim."""
+    return 2 * (value_wait_s + counts[0] * per_cell_s) + build_seconds([Batch("", 0, range(n), 0) for n in counts], frame_s, base_s, per_cell_s, 0)
 
 
-def delay_seconds(groups, frame_s, value_wait_s):
-    """Grupa narzędzia 6: 6 klawiszy po 2 klatki, czekanie przed polem, kliki w delaye i pole, Shift."""
-    return sum(12 * frame_s + value_wait_s + (len(cells) + 1) * 3 * frame_s
+def delay_seconds(groups, frame_s, value_wait_s, per_cell_s):
+    """Grupa narzędzia 6: 8 klawiszy po 2 klatki, 4 czekania (dwa dłuższe o zaznaczone delaye), kliki w delaye i pole, Shift."""
+    return sum(16 * frame_s + 4 * value_wait_s + 2 * len(cells) * per_cell_s + (len(cells) + 1) * 3 * frame_s
                + (4 * frame_s if len(cells) > 1 else 0) for _, cells in groups)

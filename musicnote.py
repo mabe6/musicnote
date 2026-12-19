@@ -57,6 +57,8 @@ KEY_FRAMES = 2      # after a tool key, Ctrl/Shift press or release, paste, Ente
 frame_s = 1 / 30
 # ms after each note click; the old music+++ default (per delay / per connection terms come on top)
 DEFAULT_BASE_WAIT_MS = 100
+# ms: a tool opening / each step at the Delay time field and at Unbind block. 2000 and 600 left some delays at the game's 1 s
+DEFAULT_TOOL_WAIT_MS, DEFAULT_FIELD_WAIT_MS = 3000, 1000
 TARGET_BG = "#ffe08a"     # a point button waiting for F5
 SELECTED_BG = "#9be29b"   # the selected job
 save_id = None        # pending save of changed settings
@@ -176,6 +178,17 @@ def _press(key):
     """Press and release a key, then give the game KEY_FRAMES frames to take it."""
     guard.check()
     keyboard.press_and_release(key)
+    guard.wait(KEY_FRAMES * frame_s)
+
+def _paste():
+    """Ctrl+V with Ctrl down for whole frames around V: sent all at once, the game can miss Ctrl and type the letter."""
+    guard.check()
+    keyboard.press('ctrl')
+    try:
+        guard.wait(KEY_FRAMES * frame_s)
+        _press('v')
+    finally:
+        keyboard.release('ctrl')  # also when the guard stops the run
     guard.wait(KEY_FRAMES * frame_s)
 
 def foreground_window():
@@ -819,14 +832,17 @@ def _estimate(part, todo):
     if part == "build":
         return timing.build_seconds(todo, frame, _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000,
                                     _number(wait_per_100_conn_var) / 100000)
-    return timing.delay_seconds(todo, frame, _number(value_field_wait_var) / 1000)
+    return timing.delay_seconds(todo, frame, _number(value_field_wait_var) / 1000, _number(wait_per_delay_var) / 1000)
 
 def _link_estimate(first):
     """Seconds Make Song from delay number `first` takes to link the delays that are not one straight line."""
     odd = timing.odd_delays(chain, first - 1)
-    counts = [len(odd)] + [len(sources) for sources, _ in timing.link_groups(chain, odd)] if odd else []
+    if not odd:
+        return 0
+    counts = [len(odd)] + [len(sources) for sources, _ in timing.link_groups(chain, odd)]
     return timing.link_seconds(counts, 1 / max(1.0, _number(expected_fps_var)),
-                               _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000)
+                               _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000,
+                               _number(value_field_wait_var) / 1000)
 
 def _delays_plan(first):
     """Set Delays from delay number `first`: value groups, plan id and how many groups are set."""
@@ -936,7 +952,7 @@ def _ask_where_to_build():
 def _saved_vars():
     return {"fps": expected_fps_var, "base_ms": wait_base_var,
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
-            "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
+            "tool_open_ms": delay_tool_wait_var, "field_wait_ms": value_field_wait_var,
             "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "repeat": repeat_var,
             "notes_only": notes_only_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
@@ -1003,6 +1019,11 @@ def restore_state():
     for name, var in _saved_vars().items():
         if name in saved["settings"]:
             var.set(saved["settings"][name])
+    for old, new, var, default in (("tool6_open_ms", "tool_open_ms", delay_tool_wait_var, DEFAULT_TOOL_WAIT_MS),
+                                   ("value_wait_ms", "field_wait_ms", value_field_wait_var, DEFAULT_FIELD_WAIT_MS)):
+        waited = saved["settings"].get(old)  # until 2026-12-19 the defaults were too short: keep only a longer wait
+        if new not in saved["settings"]:
+            var.set(max(waited, default) if type(waited) in (int, float) else default)
     saved_colours = saved["settings"].get("paint_colours")  # a damaged one must not cost the saved points
     colour_choice.clear()
     if valid_colour_choice(saved_colours):
@@ -1271,32 +1292,36 @@ def apply_delay_tool(settings, first=1):
             _status(f"Paused {have}/{count} delays  ·  F6 resumes")
             _log(f"Paused with {have}/{count} delays set. Press F6 in Roblox to resume.\n")
             return
-        left = timing.delay_seconds(groups[n - 1:], frame_s, settings["value_wait_s"])
+        left = timing.delay_seconds(groups[n - 1:], frame_s, settings["value_wait_s"], settings["per_delay_ms"] / 1000)
         _status(f"Set Delays  {have}/{count} delays  ·  ~{left:.0f} s left\nF6 pause  ·  F7 stop", sticky=True)
         started = time.perf_counter()
         # Press 6 twice to deselect the previous delays and re-arm the tool
         _press('6')
         _press('6')
+        guard.wait(settings["value_wait_s"])
 
         move_and_click_abs(*tick_positions[cells[0]])
         if len(cells) > 1:
             _hold_key_and_click('shift', [tick_positions[i] for i in cells[1:]])
 
-        # Focus the Delay time field, paste value, press Enter
-        guard.wait(settings["value_wait_s"])
+        # Focus the Delay time field, paste value, press Enter. A step the game has not taken yet costs the value: the delays
+        # then keep the game's own 1 s.
+        guard.wait(_field_wait(settings, len(cells)))
         move_and_click_abs(*delay_field)
+        guard.wait(settings["value_wait_s"])
 
         value_str = f"{value_cs / 100:.2f}"
 
         # Clipboard access must go through the main thread (Tk requirement), and it has to
-        # FINISH before ctrl+v fires right below, so this is a blocking dispatch.
+        # FINISH before the paste right below, so this is a blocking dispatch.
         def _set_clipboard(v=value_str):
             root.clipboard_clear()
             root.clipboard_append(v)
         _tk_call_sync(_set_clipboard)
 
-        _press('ctrl+v')
+        _paste()
         _press('enter')
+        guard.wait(_field_wait(settings, len(cells)))
         # press 6 twice to save and deselect
         _press('6')
         _press('6')
@@ -1362,11 +1387,17 @@ def _relink_steps(cells):
     link of theirs; delays that start the same one are selected together."""
     return [(cells, tool_gui_points()[0])] + [(sources, tick_positions[b]) for sources, b in timing.link_groups(chain, cells)]
 
-def _select_and_click(cells, target):
-    """Tool 4: click the first delay, Ctrl-click the rest, release Ctrl, click the target."""
+def _field_wait(settings, count):
+    """Seconds before and after a click in the tools' panels with this many delays selected (the server's lag grows)."""
+    return settings["value_wait_s"] + count * settings["per_delay_ms"] / 1000
+
+def _select_and_click(cells, target, wait_s=0):
+    """Tool 4: click the first delay, Ctrl-click the rest, release Ctrl, wait, click the target."""
     move_and_click_abs(*tick_positions[cells[0]])
     if len(cells) > 1:
         _hold_key_and_click('ctrl', [tick_positions[i] for i in cells[1:]])
+    if wait_s:
+        guard.wait(wait_s)
     move_and_click_abs(*target)
 
 def _run_steps(steps, title, settings, connections):
@@ -1379,7 +1410,11 @@ def _run_steps(steps, title, settings, connections):
             return False
         _status(f"{title}  {n}/{len(steps)}\nF6 pause  ·  F7 stop", sticky=True)
         try:
-            _select_and_click(cells, target)
+            if n == 1:  # Unbind block: its button must be there, and the game done, before anything is linked again
+                _select_and_click(cells, target, _field_wait(settings, len(cells)))
+                guard.wait(_field_wait(settings, len(cells)))
+            else:
+                _select_and_click(cells, target)
             guard.wait(timing.wait_after_note(settings["base_s"], settings["per_delay_ms"] / 1000,
                                               settings["per_100_conn_ms"] / 100000, len(cells), connections))
         except Interrupted:
@@ -1403,6 +1438,7 @@ def play_song_thread(settings, first=1):
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     if settings["open_tool"]:
         equip_tool(4)
+        guard.wait(settings["tool6_open_s"])
     # first the links of repeats and of notes under 0.05 s apart, while no note is connected yet: Unbind removes notes too
     odd = timing.odd_delays(chain, first - 1) if done == 0 else []
     if odd:
@@ -1464,6 +1500,7 @@ def clear_song_thread(settings, _first=1):
     log.info("clear song: song=%s notes=%d connections=%d settings=%s", song_name, len(notes), left, settings)
     if settings["open_tool"]:
         equip_tool(4)
+        guard.wait(settings["tool6_open_s"])
     for n, ((note, slot), count) in enumerate(notes.items(), 1):
         if pause_event.is_set():
             _put_tool_away(settings, '4')
@@ -1474,6 +1511,7 @@ def clear_song_thread(settings, _first=1):
         _log(f"[{n}/{len(notes)}] {note} #{slot + 1}: {count} connection(s)\n")
         try:
             move_and_click_abs(*note_positions[note][slot])
+            guard.wait(_field_wait(settings, count))
             move_and_click_abs(*unbind)
         except Interrupted:
             _log("Clear Song was cut off: clear the selection in game (press 4 twice), then run it again "
@@ -1511,6 +1549,7 @@ def fix_delay_thread(settings, numbers):
     log.info("fix: song=%s delays=%s notes=%s settings=%s", song_name, which, names, settings)
     if settings["open_tool"]:
         equip_tool(4)
+        guard.wait(settings["tool6_open_s"])
     if not _run_steps(steps, "Fix delay", settings, sum(len(b.cells) for b in batches)):
         return
     _put_tool_away(settings, '4')
@@ -1733,8 +1772,8 @@ advanced_var = tk.BooleanVar(value=False)
 wait_base_var = tk.IntVar(value=DEFAULT_BASE_WAIT_MS)  # ms
 wait_per_delay_var = tk.DoubleVar(value=3.0)             # ms per delay in the batch (server lag)
 wait_per_100_conn_var = tk.DoubleVar(value=10.0)         # ms per 100 connections built (client lag)
-delay_tool_wait_var = tk.IntVar(value=2000)             # ms: Tool 6 window opening
-value_field_wait_var = tk.IntVar(value=600)              # ms: before clicking the Tool 6 value field
+delay_tool_wait_var = tk.IntVar(value=DEFAULT_TOOL_WAIT_MS)     # ms: a tool opening (3 / 4 / 6)
+value_field_wait_var = tk.IntVar(value=DEFAULT_FIELD_WAIT_MS)   # ms: each step at tool 6's time field and tool 4's Unbind
 fix_delay_var = tk.StringVar()
 job_var = tk.StringVar(value="")  # selected by a job button; F6 starts it
 make_from_var = tk.IntVar(value=1)    # Make Song starts at this delay number
@@ -1843,10 +1882,10 @@ waits_box.pack(fill="x", padx=4, pady=2)
 _spin(waits_box, "Base (ms)", wait_base_var, 30000, 10)
 _spin(waits_box, "+ per delay in the batch (ms)", wait_per_delay_var, 100, 0.5)
 _spin(waits_box, "+ per 100 built connections (ms)", wait_per_100_conn_var, 1000, 1, width=5)
-tool_box = tk.LabelFrame(advanced_frame, text="Set Delays (tool 6)")
+tool_box = tk.LabelFrame(advanced_frame, text="Set Delays (tool 6) and Unbind block (tool 4)")
 tool_box.pack(fill="x", padx=4, pady=2)
-_spin(tool_box, "Wait for the tool window (ms)", delay_tool_wait_var, 10000, 100)
-_spin(tool_box, "Wait before the time field (ms)", value_field_wait_var, 10000, 10)
+_spin(tool_box, "Wait for a tool to open (ms)", delay_tool_wait_var, 10000, 100)
+_spin(tool_box, "Wait at each time field / Unbind step (ms)", value_field_wait_var, 10000, 10)
 repair_box = tk.LabelFrame(advanced_frame, text="Repair")
 repair_box.pack(fill="x", padx=4, pady=2)
 fix_row = _row(repair_box)

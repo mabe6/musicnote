@@ -51,6 +51,7 @@ Points and settings are saved automatically in `%APPDATA%\BABFT Music Macro` (th
 
 - The macro stops if Roblox loses focus, the window moves or Shift Lock is on. Fix it, check the log and press F6 again to continue. If you use "Press tool key", put the tool away first.
 - **A pause is missing in the song:** Set Delays can rarely miss a click and does not notice it. Check that delay's time in game.
+- **Some delays still have 1 s (the game's own value):** the time was not typed in. Raise **Wait at each time field / Unbind step** in Advanced options and run **Set Delays** again: setting the same time twice is harmless.
 - **A note is missing or wrong:** type the delay number in **Fix delay** and press F6.
 - The game adds about 3 ms to every delay, so long songs play slightly slower.
 

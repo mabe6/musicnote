@@ -266,6 +266,70 @@ class MacroTest(unittest.TestCase):
                                              ("down", "shift"), ("click", CELLS[1]), ("up", "shift")])
         self.assertEqual(self.inputs()[-1], ("key", "6"))
 
+    def record_long_waits(self):
+        """Waits of 1 s and more show up between the clicks and keys."""
+        musicnote.guard.wait = lambda s: events.append(("wait", round(s, 3))) if s >= 1.0 else None
+
+    def test_the_delay_tool_waits_at_every_step_of_the_time_field_and_holds_ctrl_for_the_paste(self):
+        self.settings.update(value_wait_s=1.0, per_delay_ms=100.0)
+        self.record_long_waits()
+        musicnote.apply_delay_tool(self.settings)
+        self.assertEqual(self.inputs()[:17], [
+            ("key", "6"), ("key", "6"), ("wait", 1.0),                 # the tool is in hand again
+            ("click", CELLS[0]), ("down", "shift"), ("click", CELLS[1]), ("up", "shift"),
+            ("wait", 1.2), ("click", FIELD), ("wait", 1.0),            # 2 delays selected: 100 ms more for each
+            ("down", "ctrl"), ("key", "v"), ("up", "ctrl"), ("key", "enter"), ("wait", 1.2),
+            ("key", "6"), ("key", "6")])
+
+    def test_ctrl_is_down_for_whole_frames_before_v_or_the_game_types_the_letter(self):
+        times = {}
+        for name in ("press", "release", "press_and_release"):
+            original = getattr(fake_keyboard, name)
+            self.addCleanup(setattr, fake_keyboard, name, original)
+            setattr(fake_keyboard, name, lambda key, name=name, original=original:
+                    (times.setdefault((name, key), self.clock.now), original(key)))
+        musicnote.apply_delay_tool(self.settings)
+        self.assertGreaterEqual(times["press_and_release", "v"] - times["press", "ctrl"], 2 * FRAME - 1e-9)
+        self.assertGreaterEqual(times["release", "ctrl"] - times["press_and_release", "v"], 2 * FRAME - 1e-9)
+
+    def test_unbind_is_clicked_only_after_the_same_wait(self):
+        self.settings.update(value_wait_s=1.0, per_delay_ms=100.0)
+        self.record_long_waits()
+        musicnote.fix_delay_thread(self.settings, [1, 2, 3])
+        c0, c1, c2 = CELLS
+        self.assertEqual(self.inputs()[:8], [("click", c0), ("down", "ctrl"), ("click", c1), ("click", c2), ("up", "ctrl"),
+                                             ("wait", 1.3), ("click", UNBIND), ("wait", 1.3)])
+        events.clear()
+        self.settings.update(per_delay_ms=0.0)
+        musicnote.clear_song_thread(self.settings)
+        self.assertEqual(self.inputs()[:3], [("click", (10, 500)), ("wait", 1.0), ("click", UNBIND)])
+
+    def test_tool_4_gets_the_time_to_open_too(self):
+        self.settings.update(open_tool=True, tool6_open_s=3.0)
+        self.record_long_waits()
+        for job in (musicnote.play_song_thread, musicnote.clear_song_thread,
+                    lambda settings: musicnote.fix_delay_thread(settings, [2])):
+            events.clear()
+            job(self.settings)
+            self.assertEqual(self.inputs()[:2], [("key", "4"), ("wait", 3.0)])
+
+    def test_too_short_waits_saved_by_an_older_version_are_raised_once(self):
+        def restored(**saved_settings):
+            state = checkpoint.default_state()
+            state["settings"].update(saved_settings)
+            checkpoint.save_state(musicnote.STATE_PATH, state)
+            musicnote.restore_state()
+            return musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()
+        self.addCleanup(musicnote.delay_tool_wait_var.set, 3000)
+        self.addCleanup(musicnote.value_field_wait_var.set, 1000)
+        self.assertEqual(restored(tool6_open_ms=2000, value_wait_ms=600), (3000, 1000))
+        self.assertEqual(restored(tool6_open_ms=5000, value_wait_ms=1500), (5000, 1500))
+        musicnote.delay_tool_wait_var.set(2500)   # the player's own choice from now on
+        musicnote.value_field_wait_var.set(700)
+        musicnote.save_all()
+        musicnote.restore_state()
+        self.assertEqual((musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()), (2500, 700))
+
     def test_delay_tool_with_open_tool_equips_waits_and_puts_it_away(self):
         self.settings["open_tool"] = True
         musicnote.apply_delay_tool(self.settings)
@@ -494,8 +558,8 @@ class MacroTest(unittest.TestCase):
         self.assertEqual((settings["base_s"], settings["tool6_open_s"], settings["value_wait_s"]),
                          (0.25, 1.5, 0.4))
         musicnote.wait_base_var.set(100)
-        musicnote.delay_tool_wait_var.set(2000)
-        musicnote.value_field_wait_var.set(600)
+        musicnote.delay_tool_wait_var.set(3000)
+        musicnote.value_field_wait_var.set(1000)
 
     def test_default_wait_after_a_note_is_short(self):
         self.assertEqual(musicnote.DEFAULT_BASE_WAIT_MS, 100)
@@ -1037,7 +1101,7 @@ class MacroTest(unittest.TestCase):
         self.assertIn("Song cleared", self.output())
 
     def test_clear_song_waits_like_make_song_for_the_connections_it_removes(self):
-        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0)
+        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0, value_wait_s=0.0)
         waits = []
         musicnote.guard.wait = lambda s: waits.append(s) if s >= 1.0 else None
         musicnote.clear_song_thread(self.settings)

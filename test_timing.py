@@ -497,8 +497,9 @@ class EstimateTest(unittest.TestCase):
                                (4 * 0.3 + 0.4 + 1.0) + (2 * 0.3 + 1.0))
 
     def test_delay_tool_time(self):
-        # per group: 6,6 + ctrl+v, enter + 6,6 = 6 keys of 2 frames, value wait, clicks on cells and value
-        self.assertAlmostEqual(timing.delay_seconds([(50, [0, 1])], 0.1, 0.6), 1.2 + 0.6 + 3 * 0.3 + 0.4)
+        # per group: 6,6 + ctrl, v, ctrl up, enter + 6,6 = 8 keys of 2 frames, 4 waits (2 of them longer by 0.01 s for each
+        # selected delay), clicks on cells and value, Shift
+        self.assertAlmostEqual(timing.delay_seconds([(50, [0, 1])], 0.1, 0.6, 0.01), 1.6 + 4 * 0.6 + 0.04 + 3 * 0.3 + 0.4)
 
 
 class WaitTest(unittest.TestCase):
