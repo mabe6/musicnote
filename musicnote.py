@@ -823,8 +823,9 @@ def _estimate(part, todo):
 
 def _link_estimate(first):
     """Seconds Make Song from delay number `first` takes to link the delays that are not one straight line."""
-    loose, links = timing.odd_links(chain, first - 1)
-    return timing.link_seconds(len(loose) + len(links), 1 / max(1.0, _number(expected_fps_var)),
+    odd = timing.odd_delays(chain, first - 1)
+    counts = [len(odd)] + [len(sources) for sources, _ in timing.link_groups(chain, odd)] if odd else []
+    return timing.link_seconds(counts, 1 / max(1.0, _number(expected_fps_var)),
                                _number(wait_base_var) / 1000, _number(wait_per_delay_var) / 1000)
 
 def _delays_plan(first):
@@ -1356,29 +1357,34 @@ def paint_delays_thread(settings, _first=1):
 
 
 # ---------------- Play logic ----------------
-def link_delays(settings, first):
-    """Make Song's first step, while no note is connected yet: the links of repeats and of notes under 0.05 s apart, on a
-    chain the player laid left to right. Starting it over is safe: it unbinds first. False = paused."""
-    loose, links = timing.odd_links(chain, first - 1)
-    unbind = tool_gui_points()[0]
-    pairs = [(tick_positions[i], unbind) for i in loose] + [(tick_positions[a], tick_positions[b]) for a, b in links]
-    wait_s = timing.wait_after_note(settings["base_s"], settings["per_delay_ms"] / 1000, 0, 1, 0)
-    if pairs:
-        _log(f"Linking the delays that are not one straight line: {_numbers(loose)}\n")
-        log.info("link delays: unbind=%d links=%d", len(loose), len(links))
-    for n, (first_click, second_click) in enumerate(pairs, 1):
+def _relink_steps(cells):
+    """[(delays to select, where to click)]: Unbind block on all these delays at once (their notes go too), then every chain
+    link of theirs; delays that start the same one are selected together."""
+    return [(cells, tool_gui_points()[0])] + [(sources, tick_positions[b]) for sources, b in timing.link_groups(chain, cells)]
+
+def _select_and_click(cells, target):
+    """Tool 4: click the first delay, Ctrl-click the rest, release Ctrl, click the target."""
+    move_and_click_abs(*tick_positions[cells[0]])
+    if len(cells) > 1:
+        _hold_key_and_click('ctrl', [tick_positions[i] for i in cells[1:]])
+    move_and_click_abs(*target)
+
+def _run_steps(steps, title, settings, connections):
+    """Click through [(delays, target)]. Starting over is safe, as the first step unbinds. False = paused."""
+    for n, (cells, target) in enumerate(steps, 1):
         if pause_event.is_set():
-            _status(f"Paused while linking {n - 1}/{len(pairs)}  ·  F6 starts the links over")
-            _log("Paused while linking the delays. Press F6 in Roblox to start the links over: it is safe to repeat.\n")
+            _put_tool_away(settings, '4')
+            _status(f"Paused: {title}  {n - 1}/{len(steps)}  ·  F6 starts it over")
+            _log(f"Paused: {title}. Press F6 in Roblox to start it over: it is safe to repeat.\n")
             return False
-        _status(f"Make Song: linking delays  {n}/{len(pairs)}\nF6 pause  ·  F7 stop", sticky=True)
+        _status(f"{title}  {n}/{len(steps)}\nF6 pause  ·  F7 stop", sticky=True)
         try:
-            move_and_click_abs(*first_click)
-            move_and_click_abs(*second_click)
-            guard.wait(wait_s)
+            _select_and_click(cells, target)
+            guard.wait(timing.wait_after_note(settings["base_s"], settings["per_delay_ms"] / 1000,
+                                              settings["per_100_conn_ms"] / 100000, len(cells), connections))
         except Interrupted:
-            _log("Linking the delays was cut off: clear the selection in game (press 4 twice), then start Make Song "
-                 "again (safe to repeat).\n")
+            _log(f"{title} was cut off: clear the selection in game (press 4 twice), then start it again "
+                 "(safe to repeat).\n")
             raise
     return True
 
@@ -1397,9 +1403,13 @@ def play_song_thread(settings, first=1):
     log.info("make song: song=%s delays=%d batches=%d settings=%s", song_name, len(chain), len(batches), settings)
     if settings["open_tool"]:
         equip_tool(4)
-    if done == 0 and not link_delays(settings, first):
-        _put_tool_away(settings, '4')
-        return
+    # first the links of repeats and of notes under 0.05 s apart, while no note is connected yet: Unbind removes notes too
+    odd = timing.odd_delays(chain, first - 1) if done == 0 else []
+    if odd:
+        _log(f"Linking the delays that are not one straight line: {_numbers(odd)}\n")
+        log.info("link delays: %s", _numbers(odd))
+        if not _run_steps(_relink_steps(odd), "Make Song: linking delays", settings, 0):
+            return
 
     for n, batch in enumerate(batches, 1):
         if n <= done:
@@ -1417,10 +1427,7 @@ def play_song_thread(settings, first=1):
              f"{batch.connections_before} connection(s) already in the build\n")
         record_progress("build", n - 1, plan_id, dirty=True)
         try:
-            move_and_click_abs(*tick_positions[batch.cells[0]])
-            if len(batch.cells) > 1:
-                _hold_key_and_click('ctrl', [tick_positions[i] for i in batch.cells[1:]])
-            move_and_click_abs(*note_positions[batch.note][batch.slot])
+            _select_and_click(batch.cells, note_positions[batch.note][batch.slot])
         except Interrupted:
             _log(f"Batch {n} was cut off: its delays may still be selected. Clear the selection "
                  "in game (press 4 twice) before clicking any delay with tool 4.\n")
@@ -1483,55 +1490,34 @@ def clear_song_thread(settings, _first=1):
 
 
 def fix_delay_thread(settings, numbers):
-    """Repair these delays one by one with tool 4: a delay's Unbind block button removes its notes and all its chain links
-    and clears the selection, then connect the chain and its notes again. Running it again is safe: it unbinds first.
-    Paused or cut off: the box keeps the delays that are left.
+    """Repair these delays with tool 4: select them all, Unbind block removes their notes and chain links, then connect the
+    chain and the notes again, many at once. Running it again is safe: it unbinds first.
     """
     global current_tool
 
     current_tool = None
     set_file_logging(settings["log"])
+    cells = sorted(number - 1 for number in numbers)
     batches = timing.plan_batches(chain, notes_by_tick)
-    edges = timing.chain_edges(chain)
-    unbind = tool_gui_points()[0]
-    wait_s = timing.wait_after_note(
-        settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
-        1, sum(len(b.cells) for b in batches))
-    log.info("fix: song=%s delays=%s settings=%s", song_name, numbers, settings)
+    steps = _relink_steps(cells)
+    names = []
+    for batch in batches:
+        hit = sorted(set(cells) & set(batch.cells))
+        if hit:
+            steps.append((hit, note_positions[batch.note][batch.slot]))
+            names.append(batch.note)
+    which = _numbers(cells)
+    _log(f"Fixing delay {which}: Unbind block, then the chain and the notes: {', '.join(names) or 'none'}\n")
+    log.info("fix: song=%s delays=%s notes=%s settings=%s", song_name, which, names, settings)
     if settings["open_tool"]:
         equip_tool(4)
-    for n, number in enumerate(numbers):
-        left = _numbers([i - 1 for i in numbers[n:]])
-        if pause_event.is_set():
-            _put_tool_away(settings, '4')
-            root.after(0, fix_delay_var.set, left)
-            _status(f"Paused {n}/{len(numbers)}  ·  F6 continues")
-            _log(f"Paused before delay {number}. Press F6 to fix the rest: {left}.\n")
-            return
-        cell = number - 1
-        here = tick_positions[cell]
-        hits = [b for b in batches if cell in b.cells]
-        pairs = [(here, unbind)]
-        pairs += [(tick_positions[a], tick_positions[b]) for a, b in edges if cell in (a, b)]
-        pairs += [(here, note_positions[b.note][b.slot]) for b in hits]
-        names = ", ".join(b.note for b in hits) or "none"
-        _log(f"[{n + 1}/{len(numbers)}] Fixing delay {number}: Unbind block, then the chain and its notes: {names}\n")
-        _status(f"Fixing delay {number}  ({n + 1}/{len(numbers)})\nF6 pause  ·  F7 stop", sticky=True)
-        try:
-            for first_click, second_click in pairs:
-                move_and_click_abs(*first_click)
-                move_and_click_abs(*second_click)
-                guard.wait(wait_s)
-        except Interrupted:
-            root.after(0, fix_delay_var.set, left)
-            _log(f"Fix was cut off: clear the selection in game (press 4 twice), then run Fix again for {left}.\n")
-            raise
+    if not _run_steps(steps, "Fix delay", settings, sum(len(b.cells) for b in batches)):
+        return
     _put_tool_away(settings, '4')
     root.after(0, job_var.set, "")
-    reminder = "\nConnect the start button to delay 1 again by hand" if 1 in numbers else ""
-    done = _numbers([i - 1 for i in numbers])
-    _status(f"Delay {done} fixed{reminder}")
-    _log(f"Delay {done} fixed.{reminder}\n")
+    reminder = "\nConnect the start button to delay 1 again by hand" if 0 in cells else ""
+    _status(f"Delay {which} fixed{reminder}")
+    _log(f"Delay {which} fixed.{reminder}\n")
 
 
 def _run_job(hwnd, job, open_tool):

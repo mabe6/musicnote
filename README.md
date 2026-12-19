@@ -43,7 +43,7 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
 - **Always on top**, **Save log file**.
-- **Advanced options:** waits, **start at delay N**, **Fix delay** (rebuilds the links of one delay or of a list such as `1-100,102,103`; F6 pauses between two delays and the box keeps the rest), **Clear Song** (unbinds all notes, the delays stay), **Show delay table**.
+- **Advanced options:** waits, **start at delay N**, **Fix delay** (rebuilds the links of one delay or of a list such as `1-100,102,103`, all selected at once; after a pause or a stop start it again from the beginning, it is safe to repeat), **Clear Song** (unbinds all notes, the delays stay), **Show delay table**.
 
 Points and settings are saved automatically in `%APPDATA%\BABFT Music Macro` (the log file is there too).
 

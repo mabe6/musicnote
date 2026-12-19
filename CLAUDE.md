@@ -116,8 +116,8 @@ narzędzia 6 i kroki (batche) Make Song są tylko wewnętrzne, postęp i wznawia
 Make Song from delay N łączy nuty tylko z delayami od N (wcześniejsze muszą być zbudowane).
 Fix (Advanced): numer delaya, F6: delay → Unbind block, poprzedni → delay, delay → następny, delay → każda jego nuta.
 Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana.
-Fix przyjmuje listę "1-100,102,103" (2026-12-19, też "2 and 15-24" skopiowane z logu): delaye po kolei, każdy jak osobny Fix;
-F6 pauzuje między delayami, a po pauzie lub F7 w polu zostają te, których jeszcze nie naprawiono. Nie sprawdzone w grze. Delay 1: przycisk startu trzeba podłączyć ręcznie.
+Fix przyjmuje listę "1-100,102,103" (2026-12-19, też "2 and 15-24" skopiowane z logu): wszystkie naraz: Ctrl + delaye, jeden
+Unbind block, potem łącza i nuty partiami. Po pauzie (F6) lub F7 zaczyna całą listę od nowa (bezpieczne: najpierw odpina). Nie sprawdzone w grze. Delay 1: przycisk startu trzeba podłączyć ręcznie.
 Fix sprawdzony w grze na delayu 77 i na końcu rzędu 720 (patrz wyżej); delay 1 i ostatni delay łańcucha jeszcze nie.
 Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
 Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają
@@ -303,11 +303,12 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   najpierw, więc siatka jest prawie w kolejności czasu). Łącze inne niż prosta linia ma tylko delay, który odpala więcej
   niż jeden albo kończy ciąg: Megalovania 4 delaye do Fix (w kolejności czasu jak w tabeli studia byłoby 28, bo rozgałęzienie
   daje dwa przeplecione ciągi). Numery delayów makra mogą się więc różnić od tabeli delayów studia.
-- Łącza spoza prostej linii robi Make Song (2026-12-19, timing.odd_links, link_delays): PIERWSZY krok, zanim połączy nuty.
+- Łącza spoza prostej linii robi Make Song (2026-12-19, timing.odd_delays, timing.link_groups, _run_steps): PIERWSZY krok, zanim połączy nuty.
   Odpina (Unbind block) delaye, które odpala coś innego niż poprzedni w siatce, i robi każde łącze planu, które ich dotyczy;
   użytkownik układa łańcuch jak zawsze, po kolei. Powód: test w grze 2026-12-19 (1068 delayów, Repeats): użytkownik nie
   uruchomił Fixa z listy w logu, więc fragmenty nie grały, a główna linia czekała 1,45-2,29 s w ciszy ("okropne przerwy").
-  Ręczny krok po budowie to zły pomysł. Sprawdzone testem udającym grę (test_macro.play_in_game), w grze jeszcze nie.
+  Ręczny krok po budowie to zły pomysł. Od użytkownika (2026-12-19): w grze można zaznaczyć wiele delayów i odpiąć je jednym
+  Unbind block oraz połączyć wiele z jednym jednym klikiem; tak robią to Make Song i Fix (ta piosenka: 27 s i 81 s). Sprawdzone testem udającym grę (test_macro.play_in_game), w grze jeszcze nie.
 - (Przed 2026-12-19) raport: "The chain is not one straight line ...: after Make Song, run Fix on each" + linie "delay N -> a-b" /
   "delay N -> nothing" (jak przy Repeats, teraz zawsze, gdy jakieś Cell.to nie jest None); koniec Make Song przypomina
   "Now run Fix on delay ...". Fix PO Make Song (Fix łączy też nuty, a Make Song klikający połączoną parę ją rozłącza).

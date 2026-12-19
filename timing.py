@@ -255,16 +255,20 @@ def chain_edges(chain):
             for j in (cell.to if cell.to is not None else ((i + 1,) if i + 1 < len(chain) else ()))]
 
 
-def odd_links(chain, first_cell=0):
-    """(delaye do odpięcia, łącza do zrobienia): co zmienić w łańcuchu połączonym po kolei, żeby był jak w planie.
+def odd_delays(chain, first_cell=0):
+    """Delaye, które odpala coś innego niż poprzedni w siatce. Gdy Make Song je odepnie (Unbind block) i zrobi ich łącza od
+    nowa (link_groups), łańcuch połączony po kolei jest jak w planie, niezależnie od tego, jak były połączone przedtem:
+    znika też złe łącze od poprzedniego. Delaya 1 (przycisk startu) to nigdy nie dotyczy."""
+    return sorted({b for a, b in chain_edges(chain) if b != a + 1 and b >= first_cell})
 
-    Odpinamy każdy delay, który odpala coś innego niż poprzedni w siatce (z nim znika też złe łącze od poprzedniego), a
-    potem robimy raz każde łącze, które go dotyczy. Wynik nie zależy od tego, jak te delaye były połączone przedtem.
-    Delaya 1 (przycisk startu) to nigdy nie dotyczy. Tylko przed łączeniem nut: odpięcie zdejmuje też nuty.
-    """
-    edges = chain_edges(chain)
-    loose = {b for a, b in edges if b != a + 1 and b >= first_cell}
-    return sorted(loose), [(a, b) for a, b in edges if a in loose or b in loose]
+
+def link_groups(chain, cells):
+    """[([z, ...], do)]: łącza dotykające tych delayów. Kilka zaznaczonych (Ctrl) łączy z jednym jeden klik."""
+    cells, groups = set(cells), {}
+    for a, b in chain_edges(chain):
+        if a in cells or b in cells:
+            groups.setdefault(b, []).append(a)
+    return [(sources, b) for b, sources in sorted(groups.items())]
 
 
 def plan_batches(chain, notes_by_tick, first_cell=0):
@@ -487,9 +491,9 @@ def build_seconds(batches, frame_s, base_s, per_cell_s, per_connection_s):
                for b in batches)
 
 
-def link_seconds(steps, frame_s, base_s, per_cell_s):
-    """Łączenie delayów spoza prostej linii: odpięcie albo łącze = 2 kliki i czekanie."""
-    return steps * (6 * frame_s + wait_after_note(base_s, per_cell_s, 0, 1, 0))
+def link_seconds(counts, frame_s, base_s, per_cell_s):
+    """Łączenie delayów spoza prostej linii; counts = ile delayów zaznacza każdy krok (jak partia w build_seconds)."""
+    return build_seconds([Batch("", 0, range(n), 0) for n in counts], frame_s, base_s, per_cell_s, 0)
 
 
 def delay_seconds(groups, frame_s, value_wait_s):

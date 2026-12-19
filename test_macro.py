@@ -968,13 +968,11 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(self.clicks(), [c0, UNBIND, c0, c1, c0, (10, 500), c0, (20, 500)])
         self.assertIn("start button", self.output())
 
-    def test_fix_takes_a_list_of_delays_and_ranges_and_fixes_them_one_after_another(self):
+    def test_fix_takes_a_list_of_delays_and_ranges_and_selects_them_all_at_once(self):
         self.fix("2-3, 1")
         c0, c1, c2 = CELLS
-        clicks = self.clicks()
-        self.assertEqual([clicks[i - 1] for i, c in enumerate(clicks) if c == UNBIND], [c1, c2, c0])
-        self.assertEqual(clicks[:8], [c1, UNBIND, c0, c1, c1, c2, c1, (10, 500)])   # each one like a Fix of its own
-        self.assertEqual(clicks[8:12], [c2, UNBIND, c1, c2])
+        self.assertEqual(self.clicks(), [c0, c1, c2, UNBIND, c0, c1, c1, c2, c0, c1, c2, (10, 500), c0, (20, 500)])
+        self.assertEqual(self.play_in_game([(0, 1), (1, 2)]), ({(0, 1), (1, 2)}, self.planned_notes()))
         self.assertIn("Delay 1-3 fixed", self.output())
         self.assertIn("start button", self.output())
         self.assertEqual(musicnote.job_var.get(), "")
@@ -993,32 +991,25 @@ class MacroTest(unittest.TestCase):
             self.assertIn("from 1 to 3", self.output(), text)
             musicnote.output_text.delete("1.0", "end")
 
-    def test_fix_of_a_list_paused_between_delays_goes_on_with_the_rest(self):
-        musicnote.job_var.set("build")
-        self.press_f6()
-        events.clear()
-        musicnote.fix_delay_var.set("1-3")
-        musicnote.fix_btn.invoke()
-        self.stop_after_clicks(2, lambda: musicnote.toggle_run(self.window))   # F6 during delay 1: it is finished first
-        self.press_f6()
-        self.assertEqual(self.clicks().count(UNBIND), 1)
-        self.assertEqual((musicnote.fix_delay_var.get(), musicnote.job_var.get()), ("2-3", "fix"))
-        musicnote._send_input_mouse = self.mouse
-        events.clear()
-        self.press_f6()
-        self.assertEqual([c for c in self.clicks()][:2], [CELLS[1], UNBIND])
-        self.assertIn("Delay 2-3 fixed", self.output())
-
-    def test_fix_of_a_list_cut_off_keeps_the_delay_it_was_on_in_the_list(self):
-        musicnote.job_var.set("build")
-        self.press_f6()
-        events.clear()
-        musicnote.fix_delay_var.set("1,2,3")
-        musicnote.fix_btn.invoke()
-        self.stop_after_clicks(10, musicnote.stop_event.set)   # delay 1 takes 8 clicks
-        self.press_f6()
-        self.assertEqual(musicnote.fix_delay_var.get(), "2-3")
-        self.assertIn("press 4 twice", self.output())
+    def test_fix_of_a_list_paused_or_cut_off_starts_the_whole_list_over(self):
+        for stop, said in ((lambda: musicnote.toggle_run(self.window), "Paused"), (musicnote.stop_event.set, "press 4 twice")):
+            musicnote._send_input_mouse = self.mouse
+            musicnote.saved["progress"].clear()
+            musicnote.job_var.set("build")
+            self.press_f6()
+            events.clear()
+            musicnote.output_text.delete("1.0", "end")
+            musicnote.fix_delay_var.set("1-3")
+            musicnote.fix_btn.invoke()
+            self.stop_after_clicks(5, stop)   # all 3 are unbound, the first link is half done
+            self.press_f6()
+            self.assertIn(said, self.output())
+            self.assertEqual((musicnote.fix_delay_var.get(), musicnote.job_var.get()), ("1-3", "fix"))
+            links, _ = self.play_in_game([(0, 1), (1, 2)], cleared=True)
+            musicnote._send_input_mouse = self.mouse
+            events.clear()
+            self.press_f6()
+            self.assertEqual(self.play_in_game(links), ({(0, 1), (1, 2)}, self.planned_notes()))
 
     def test_f8_on_a_grid_too_small_for_the_song_shows_its_dots_and_says_what_is_missing(self):
         musicnote.cols_var.set("2")
@@ -1134,9 +1125,10 @@ class MacroTest(unittest.TestCase):
     def test_repeats_are_saved_with_the_other_settings(self):
         self.assertIn("repeat", musicnote._saved_vars())
 
-    def play_in_game(self, links):
+    def play_in_game(self, links, cleared=False):
         """What the recorded clicks do to a grid with these delay -> delay links, as the game does it: click a delay, then
-        another block = connect them, or DISCONNECT them if they were; Ctrl adds delays; Unbind block empties a delay."""
+        another block = connect them, or DISCONNECT them if they were; Ctrl adds delays; Unbind block empties the selected
+        delays. cleared: the player clears a selection left at the end (4 twice)."""
         links, notes, selected, ctrl = set(links), set(), [], False
         cells = {tuple(round(v) for v in p): i for i, p in enumerate(musicnote.tick_positions)}
         blocks = {p: (name, i) for name, points in musicnote.note_positions.items() for i, p in enumerate(points)}
@@ -1144,9 +1136,8 @@ class MacroTest(unittest.TestCase):
             if kind != "click":
                 ctrl = {"down": True, "up": False}.get(kind, ctrl)
             elif what == UNBIND:
-                gone, = selected
-                links = {pair for pair in links if gone not in pair}
-                notes = {pair for pair in notes if pair[0] != gone}
+                links = {pair for pair in links if not set(pair) & set(selected)}
+                notes = {pair for pair in notes if pair[0] not in selected}
                 selected = []
             elif what in cells and (ctrl or not selected):
                 selected.append(cells[what])
@@ -1155,7 +1146,7 @@ class MacroTest(unittest.TestCase):
                 for cell in selected:
                     target ^= {(cell, cells.get(what, blocks.get(what)))}
                 selected = []
-        self.assertEqual(selected, [])
+        self.assertTrue(cleared or not selected)
         return links, notes
 
     def planned_notes(self):
@@ -1180,6 +1171,7 @@ class MacroTest(unittest.TestCase):
         self.assertIn("Make Song links them for you", self.output())
         self.check_make_song()
         self.assertNotIn("run Fix", self.output())
+        self.assertEqual(self.clicks().count(UNBIND), 1)   # all of them at once
 
     def test_make_song_links_notes_001_s_apart_itself(self):
         self.studio_song()
@@ -1195,12 +1187,11 @@ class MacroTest(unittest.TestCase):
         self.load_repeating(True)
         musicnote.update_mapping()
         chained = [(i, i + 1) for i in range(len(musicnote.chain) - 1)]
-        self.stop_after_clicks(31, musicnote.stop_event.set)   # halfway through a pair
+        self.stop_after_clicks(16, musicnote.stop_event.set)   # two delays selected, not linked yet
         musicnote.job_var.set("build")
         self.press_f6()
         self.assertIn("press 4 twice", self.output())
-        events.pop(next(i for i in reversed(range(len(events))) if events[i][0] == "click"))   # the player cleared it
-        links, _ = self.play_in_game(chained)
+        links, _ = self.play_in_game(chained, cleared=True)
         musicnote._send_input_mouse = self.mouse
         events.clear()
         musicnote.job_var.set("build")
@@ -1214,6 +1205,8 @@ class MacroTest(unittest.TestCase):
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
         self.assertEqual(self.clicks(), [cells[11], UNBIND, cells[10], cells[11], cells[11], cells[12]]
                          + [cells[j] for k in range(14, 24) for j in (11, k)] + [cells[11], (20, 500)])
+        world = [pair for pair in timing.chain_edges(musicnote.chain)]
+        self.assertEqual(self.play_in_game(world)[0], set(world))
 
     def test_fix_of_the_end_of_the_main_line_connects_nothing_after_it(self):
         self.load_repeating(True)
