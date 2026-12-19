@@ -912,6 +912,58 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(self.clicks(), [c0, UNBIND, c0, c1, c0, (10, 500), c0, (20, 500)])
         self.assertIn("start button", self.output())
 
+    def test_fix_takes_a_list_of_delays_and_ranges_and_fixes_them_one_after_another(self):
+        self.fix("2-3, 1")
+        c0, c1, c2 = CELLS
+        clicks = self.clicks()
+        self.assertEqual([clicks[i - 1] for i, c in enumerate(clicks) if c == UNBIND], [c1, c2, c0])
+        self.assertEqual(clicks[:8], [c1, UNBIND, c0, c1, c1, c2, c1, (10, 500)])   # each one like a Fix of its own
+        self.assertEqual(clicks[8:12], [c2, UNBIND, c1, c2])
+        self.assertIn("Delay 1-3 fixed", self.output())
+        self.assertIn("start button", self.output())
+        self.assertEqual(musicnote.job_var.get(), "")
+
+    def test_fix_reads_the_list_as_players_type_it_and_as_the_log_writes_it(self):
+        for text, numbers in (("2", [2]), ("1-3", [1, 2, 3]), ("3,1", [3, 1]), (" 1 - 2 , 3, ", [1, 2, 3]),
+                              ("1 and 2-3", [1, 2, 3]), ("2,1-3,2", [2, 1, 3])):
+            self.assertEqual(musicnote._delay_numbers(text), numbers, text)
+
+    def test_fix_refuses_a_list_with_a_mistake_or_a_delay_the_song_does_not_have(self):
+        for text in ("", "x", "0", "4", "1-4", "3-1", "1-", "-2", "1,x", "1-999999999999", "1.5"):
+            musicnote.job_var.set("")
+            musicnote.fix_delay_var.set(text)
+            musicnote.fix_btn.invoke()
+            self.assertEqual(musicnote.job_var.get(), "", text)
+            self.assertIn("from 1 to 3", self.output(), text)
+            musicnote.output_text.delete("1.0", "end")
+
+    def test_fix_of_a_list_paused_between_delays_goes_on_with_the_rest(self):
+        musicnote.job_var.set("build")
+        self.press_f6()
+        events.clear()
+        musicnote.fix_delay_var.set("1-3")
+        musicnote.fix_btn.invoke()
+        self.stop_after_clicks(2, lambda: musicnote.toggle_run(self.window))   # F6 during delay 1: it is finished first
+        self.press_f6()
+        self.assertEqual(self.clicks().count(UNBIND), 1)
+        self.assertEqual((musicnote.fix_delay_var.get(), musicnote.job_var.get()), ("2-3", "fix"))
+        musicnote._send_input_mouse = self.mouse
+        events.clear()
+        self.press_f6()
+        self.assertEqual([c for c in self.clicks()][:2], [CELLS[1], UNBIND])
+        self.assertIn("Delay 2-3 fixed", self.output())
+
+    def test_fix_of_a_list_cut_off_keeps_the_delay_it_was_on_in_the_list(self):
+        musicnote.job_var.set("build")
+        self.press_f6()
+        events.clear()
+        musicnote.fix_delay_var.set("1,2,3")
+        musicnote.fix_btn.invoke()
+        self.stop_after_clicks(10, musicnote.stop_event.set)   # delay 1 takes 8 clicks
+        self.press_f6()
+        self.assertEqual(musicnote.fix_delay_var.get(), "2-3")
+        self.assertIn("press 4 twice", self.output())
+
     # ---- Clear Song: Unbind block on every note ----
     def test_clear_song_clicks_every_used_note_then_unbind_block(self):
         musicnote.clear_btn.invoke()

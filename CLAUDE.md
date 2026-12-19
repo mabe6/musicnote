@@ -115,7 +115,9 @@ Delaye numerujemy od 1 do końca (tabela, "Make Song from delay", "Set Delays fr
 narzędzia 6 i kroki (batche) Make Song są tylko wewnętrzne, postęp i wznawianie liczy samo makro (id planu = od którego delaya).
 Make Song from delay N łączy nuty tylko z delayami od N (wcześniejsze muszą być zbudowane).
 Fix (Advanced): numer delaya, F6: delay → Unbind block, poprzedni → delay, delay → następny, delay → każda jego nuta.
-Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana. Delay 1: przycisk startu trzeba podłączyć ręcznie.
+Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana.
+Fix przyjmuje listę "1-100,102,103" (2026-12-19, też "2 and 15-24" skopiowane z logu): delaye po kolei, każdy jak osobny Fix;
+F6 pauzuje między delayami, a po pauzie lub F7 w polu zostają te, których jeszcze nie naprawiono. Nie sprawdzone w grze. Delay 1: przycisk startu trzeba podłączyć ręcznie.
 Fix sprawdzony w grze na delayu 77 i na końcu rzędu 720 (patrz wyżej); delay 1 i ostatni delay łańcucha jeszcze nie.
 Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
 Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają

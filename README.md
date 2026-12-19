@@ -29,7 +29,7 @@ The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookie
 4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block, then each item. The line at the top of the window says what comes next.
 5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off. If single dots still miss their blocks, tick **Move red dots with the mouse** and drag each one onto its delay block (setting a corner again puts all dots back).
 6. **Make Song** (tool 4) → press F6 in Roblox.
-7. If the log says **"The chain is not one straight line"**, run **Fix delay** on each delay it lists (or link them by hand): `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
+7. If the log says **"The chain is not one straight line"**, run **Fix delay** on the delays it lists (or link them by hand). You can type them all at once, e.g. `1-100,102,103`: `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
 8. **Set Delays** (tool 6) → press F6.
 9. If the log lists **jets**, switch those delays from Legacy to the normal mode by hand: a jet sounds as long as its delay is on.
 10. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
@@ -42,7 +42,7 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
 - **Always on top**, **Save log file**.
-- **Advanced options:** waits, **start at delay N**, **Fix delay** (rebuilds one delay's links), **Clear Song** (unbinds all notes, the delays stay), **Show delay table**.
+- **Advanced options:** waits, **start at delay N**, **Fix delay** (rebuilds the links of one delay or of a list such as `1-100,102,103`; F6 pauses between two delays and the box keeps the rest), **Clear Song** (unbinds all notes, the delays stay), **Show delay table**.
 
 Points and settings are saved automatically in `%APPDATA%\BABFT Music Macro` (the log file is there too).
 

@@ -5,6 +5,7 @@ F5 łapie punkt, F6 start / pauza, F7 stop / anuluj, F8 punkty. Ruch myszy i zap
 import pynbs
 import logging
 import os
+import re
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 import tkinter as tk
@@ -418,6 +419,19 @@ def _numbers(cells):
         parts.append(str(cells[0] + 1) if end == 0 else f"{cells[0] + 1}-{cells[end] + 1}")
         cells = cells[end + 1:]
     return " and ".join(parts)
+
+def _delay_numbers(text):
+    """[1, 2, 3, 7] from '1-3, 7' (or '1-3 and 7', as the log writes it). ValueError: not a list of the song's delays."""
+    numbers = {}
+    for part in re.sub(r"\s*-\s*", "-", text.replace("and", ",").replace(",", " ")).split():
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+        first, last = (int(match[1]), int(match[2] or match[1])) if match else (0, 0)
+        if not 1 <= first <= last <= len(chain):
+            raise ValueError(part)
+        numbers.update(dict.fromkeys(range(first, last + 1)))
+    if not numbers:
+        raise ValueError("no delay number")
+    return list(numbers)
 
 def _link_lines():
     """Where the plan's links differ from a straight line: delays that start more than the next one, and the runs of
@@ -1382,44 +1396,56 @@ def clear_song_thread(settings, _first=1):
     _log("Song cleared: every note is disconnected. Make Song builds it again on this clean grid.\n")
 
 
-def fix_delay_thread(settings, number):
-    """Repair one delay with tool 4: its Unbind block button removes its notes and both chain links
-    and clears the selection, then connect the chain and its notes again. Running it again is safe:
-    it unbinds first.
+def fix_delay_thread(settings, numbers):
+    """Repair these delays one by one with tool 4: a delay's Unbind block button removes its notes and all its chain links
+    and clears the selection, then connect the chain and its notes again. Running it again is safe: it unbinds first.
+    Paused or cut off: the box keeps the delays that are left.
     """
     global current_tool
 
     current_tool = None
     set_file_logging(settings["log"])
     batches = timing.plan_batches(chain, notes_by_tick)
-    cell = number - 1
-    here = tick_positions[cell]
-    hits = [b for b in batches if cell in b.cells]
-    pairs = [(here, tool_gui_points()[0])]
-    pairs += [(tick_positions[a], tick_positions[b]) for a, b in timing.chain_edges(chain) if cell in (a, b)]
-    pairs += [(here, note_positions[b.note][b.slot]) for b in hits]
-    names = ", ".join(b.note for b in hits) or "none"
+    edges = timing.chain_edges(chain)
+    unbind = tool_gui_points()[0]
     wait_s = timing.wait_after_note(
         settings["base_s"], settings["per_delay_ms"] / 1000, settings["per_100_conn_ms"] / 100000,
         1, sum(len(b.cells) for b in batches))
-    _log(f"Fixing delay {number}: Unbind block, then the chain and its notes: {names}\n")
-    log.info("fix: song=%s delay=%d notes=%s settings=%s", song_name, number, names, settings)
-    _status(f"Fixing delay {number}\nF7 stop", sticky=True)
+    log.info("fix: song=%s delays=%s settings=%s", song_name, numbers, settings)
     if settings["open_tool"]:
         equip_tool(4)
-    try:
-        for first_click, second_click in pairs:
-            move_and_click_abs(*first_click)
-            move_and_click_abs(*second_click)
-            guard.wait(wait_s)
-    except Interrupted:
-        _log("Fix was cut off: clear the selection in game (press 4 twice), then run Fix again.\n")
-        raise
+    for n, number in enumerate(numbers):
+        left = _numbers([i - 1 for i in numbers[n:]])
+        if pause_event.is_set():
+            _put_tool_away(settings, '4')
+            root.after(0, fix_delay_var.set, left)
+            _status(f"Paused {n}/{len(numbers)}  ·  F6 continues")
+            _log(f"Paused before delay {number}. Press F6 to fix the rest: {left}.\n")
+            return
+        cell = number - 1
+        here = tick_positions[cell]
+        hits = [b for b in batches if cell in b.cells]
+        pairs = [(here, unbind)]
+        pairs += [(tick_positions[a], tick_positions[b]) for a, b in edges if cell in (a, b)]
+        pairs += [(here, note_positions[b.note][b.slot]) for b in hits]
+        names = ", ".join(b.note for b in hits) or "none"
+        _log(f"[{n + 1}/{len(numbers)}] Fixing delay {number}: Unbind block, then the chain and its notes: {names}\n")
+        _status(f"Fixing delay {number}  ({n + 1}/{len(numbers)})\nF6 pause  ·  F7 stop", sticky=True)
+        try:
+            for first_click, second_click in pairs:
+                move_and_click_abs(*first_click)
+                move_and_click_abs(*second_click)
+                guard.wait(wait_s)
+        except Interrupted:
+            root.after(0, fix_delay_var.set, left)
+            _log(f"Fix was cut off: clear the selection in game (press 4 twice), then run Fix again for {left}.\n")
+            raise
     _put_tool_away(settings, '4')
     root.after(0, job_var.set, "")
-    reminder = "\nConnect the start button to delay 1 again by hand" if number == 1 else ""
-    _status(f"Delay {number} fixed{reminder}")
-    _log(f"Delay {number} fixed.{reminder}\n")
+    reminder = "\nConnect the start button to delay 1 again by hand" if 1 in numbers else ""
+    done = _numbers([i - 1 for i in numbers])
+    _status(f"Delay {done} fixed{reminder}")
+    _log(f"Delay {done} fixed.{reminder}\n")
 
 
 def _run_job(hwnd, job, open_tool):
@@ -1475,7 +1501,7 @@ def _start_settings():
 
 
 def _problems(job):
-    """What stops a job: (warnings, settings, delay number to start / fix from)."""
+    """What stops a job: (warnings, settings, delay number to start from; for Fix the list of delays)."""
     warnings = [] if chain else ["  ✗ No NBS file loaded (or file has no notes)"]
     warnings.extend(_grid_preflight_warnings())
     settings = start = None
@@ -1484,19 +1510,20 @@ def _problems(job):
     except ValueError as e:
         warnings.append(f"  ✗ {e}")
     try:
-        start = 1 if job in ("paint", "clear") else int({"build": make_from_var, "delays": delays_from_var,
-                                                         "fix": fix_delay_var}[job].get())
+        start = (1 if job in ("paint", "clear") else _delay_numbers(fix_delay_var.get()) if job == "fix"
+                 else int({"build": make_from_var, "delays": delays_from_var}[job].get()))
     except (ValueError, tk.TclError):
         pass
-    number_ok = start is not None and 1 <= start <= len(chain)
+    number_ok = start is not None and (job == "fix" or 1 <= start <= len(chain))
     if chain and not number_ok:
-        warnings.append(f"  ✗ Type a delay number from 1 to {len(chain)}")
+        warnings.append(f"  ✗ Type a delay number from 1 to {len(chain)}"
+                        + (", or several: 1-100,102,103" if job == "fix" else ""))
     if job in ("build", "clear"):
         missing = [f"{note} (have {len(note_positions[note])}/{need})"
                    for note, need in required_counts.items() if len(note_positions[note]) < need]
     elif job == "fix" and number_ok:
         missing = [f"{b.note} block {b.slot + 1}" for b in timing.plan_batches(chain, notes_by_tick)
-                   if start - 1 in b.cells and len(note_positions[b.note]) <= b.slot]
+                   if len(note_positions[b.note]) <= b.slot and not {i - 1 for i in start}.isdisjoint(b.cells)]
     else:
         missing = []
     if missing:
@@ -1588,7 +1615,6 @@ def toggle_run(window):
     stop_event.clear()
     pause_event.clear()
     save_all()
-    start = max(1, start)
 
     def _worker():
         global is_running
@@ -1750,13 +1776,13 @@ _spin(tool_box, "Wait before the time field (ms)", value_field_wait_var, 10000, 
 repair_box = tk.LabelFrame(advanced_frame, text="Repair")
 repair_box.pack(fill="x", padx=4, pady=2)
 fix_row = _row(repair_box)
-tk.Label(fix_row, text="Delay no.").pack(side="left", padx=(8, 0))
-fix_entry = tk.Entry(fix_row, textvariable=fix_delay_var, width=7)
+tk.Label(fix_row, text="Delays").pack(side="left", padx=(8, 0))
+fix_entry = tk.Entry(fix_row, textvariable=fix_delay_var, width=24)
 fix_entry.pack(side="left", padx=4)
 fix_entry.bind("<Return>", lambda e: select_job("fix"))
 fix_btn = tk.Button(fix_row, text="Fix delay", width=10, command=lambda: select_job("fix"))
 fix_btn.pack(side="left", padx=2)
-tk.Label(fix_row, text="heard a mistake there? builds that delay's links again", fg="gray40").pack(side="left", padx=8)
+tk.Label(fix_row, text="e.g. 1-100,102,103: builds their links again", fg="gray40").pack(side="left", padx=8)
 clear_row = _row(repair_box)
 clear_btn = tk.Button(clear_row, text="Clear Song", width=10, command=lambda: select_job("clear"))
 clear_btn.pack(side="left", padx=(8, 2))
