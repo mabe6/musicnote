@@ -237,6 +237,12 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   fragmentu z końca siatki (log Repeats teraz to mówi). Przejście zbudowanej piosenki na wersję bez Repeats: Clear Song,
   wyłączyć Repeats, Make Song, Set Delays, na końcu Fix na delayach ze STAREJ listy łączy (Make Song prostej piosenki nie rusza
   łączy delayów, a Fix przed nim zrobiłby nuty, które Make Song by rozłączył). Sprawdzone w symulacji, nie w grze.
+- Test w grze 2026-12-19 wieczorem ("brzmi ok"): "The Field Of Hopes and Dreams" zbudowana Z Repeats (1068 delayów). Ostatni bieg
+  w logu to Fix całej listy 7,24,48,69,357,854,1027-1068 z v9 (18:06), bez Clear Song i przebudowy. Ten sam Fix z v7 (17:38, bez
+  czekania przed Unbind block) zostawił piosenkę złą; różnica to pewnie to czekanie, ale nie zmierzone. Wniosek ze słuchu, nie z
+  odczytu: jeden Unbind dla wielu delayów i wiele delayów do jednego działają. Dalej NIE sprawdzone w grze: pierwszy
+  krok Make Song (te same kliki co Fix), nuty co 0,01 s, przedmioty z gry, jety.
+- Exe (2026-12-19): dist/music_macro_v3.0.exe = commit 000d809 (to samo co test v9); starsze i testowe w dist/old.
 
 - "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
   narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
