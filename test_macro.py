@@ -1020,6 +1020,21 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(musicnote.fix_delay_var.get(), "2-3")
         self.assertIn("press 4 twice", self.output())
 
+    def test_f8_on_a_grid_too_small_for_the_song_shows_its_dots_and_says_what_is_missing(self):
+        musicnote.cols_var.set("2")
+        musicnote.rows_var.set("1")   # the song has 3 delays
+        musicnote.toggle_overlay()
+        dots = [tag for tag in musicnote.points_overlay.canvas.fills if tag.startswith("dot")]
+        self.assertEqual(dots, ["dot0", "dot1"])
+        self.assertIsNone(musicnote.tick_positions)   # still nothing to build on
+        self.assertTrue(musicnote.status_overlay.visible)
+        for said in (" ".join(musicnote.status_overlay.texts()), self.output()):
+            self.assertIn("2 x 1 = 2 places, the song needs 3 delays (2 rows of 2)", said)
+
+    def test_f8_on_a_grid_that_fits_says_nothing(self):
+        musicnote.toggle_overlay()
+        self.assertFalse(musicnote.status_overlay.visible)
+
     # ---- Clear Song: Unbind block on every note ----
     def test_clear_song_clicks_every_used_note_then_unbind_block(self):
         musicnote.clear_btn.invoke()

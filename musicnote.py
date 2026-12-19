@@ -81,6 +81,7 @@ JOB_TITLES = {"build": "Make Song", "delays": "Set Delays", "paint": "Paint Dela
 # tick -> NBS keys 33..57 (note blocks) and names of game items ("door wooden F#12"); a jet alone under (tick, n)
 notes_by_tick = {}
 grid_problem = None     # why the dots can't be placed
+shown_dots = []         # the dots F8 draws: tick_positions, or the places of a grid too small for the song
 tick_positions = None   # screen position of every delay cell, or None
 GRAB_PX = 8             # how close to a dot a press must be
 # delay cell index -> (dx, dy) from its computed grid spot, set by dragging the dot
@@ -300,10 +301,11 @@ def _number(var):
 
 def update_mapping():
     """Compute the screen position of every delay cell from the two grid corners and the skew."""
-    global tick_positions, grid_problem
+    global tick_positions, grid_problem, shown_dots
 
     tick_positions = None
     grid_problem = None
+    shown_dots = []
     top_left, bottom_right = delay_grid["top_left"], delay_grid["bottom_right"]
     if top_left is None or bottom_right is None or not chain:
         return
@@ -314,17 +316,18 @@ def update_mapping():
     rows = _count(rows_var)
     cols = _count(cols_var) or (math.ceil(count / rows) if rows else compute_best_columns(width, height, count))
     rows = rows or math.ceil(count / cols)
-    try:
-        positions = timing.grid_points(top_left, bottom_right, cols, rows, count,
-                                       _number(skew_x_var), _number(skew_y_var))
-    except ValueError as e:
-        grid_problem = str(e)
-        return
-
+    places = cols * rows
+    if count > places:
+        grid_problem = (f"{cols} x {rows} = {places} places, the song needs {count} delays "
+                        f"({math.ceil(count / cols)} rows of {cols})")
+    positions = timing.grid_points(top_left, bottom_right, cols, rows, min(count, places),
+                                   _number(skew_x_var), _number(skew_y_var))
     for i, (dx, dy) in dot_moves.items():
         if i < len(positions):
             positions[i] = (positions[i][0] + dx, positions[i][1] + dy)
-    tick_positions = positions
+    shown_dots = positions
+    if not grid_problem:
+        tick_positions = positions
 
 # ---------------- NBS loader ----------------
 def load_nbs():
@@ -1029,7 +1032,7 @@ def draw_points():
     for point, label in zip(tool_gui_points(), ("Unbind block", "Delay time field")):
         if point:
             marks.append((*point, label, "cyan"))
-    dots = tick_positions or []
+    dots = shown_dots
     xs = [x for x, _ in dots] + [mark[0] for mark in marks]
     ys = [y for _, y in dots] + [mark[1] for mark in marks]
     if not xs:
@@ -1103,6 +1106,9 @@ def toggle_overlay():
     if overlay_shown:
         draw_points()
         show_grid_btn.config(text="Hide Points (F8)")
+        for warning in _grid_preflight_warnings():  # why delay dots are missing
+            set_status(warning.strip())
+            _log(f"{warning}\n")
     else:
         points_overlay.hide()
         show_grid_btn.config(text="Show Points (F8)")
