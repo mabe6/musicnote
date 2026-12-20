@@ -130,7 +130,8 @@ class MacroTest(unittest.TestCase):
         musicnote.dirty_ack = None
         musicnote.colour_choice.clear()
         musicnote.open_tool_var.set(False)
-        musicnote.repeat_var.set(False)
+        musicnote.chain_var.set("normal")
+        musicnote.notes_only_var.set(True)
         musicnote.edit_dots_var.set(False)
         musicnote.dot_size_var.set(2)
         musicnote.skew_x_var.set(0.0)
@@ -949,8 +950,8 @@ class MacroTest(unittest.TestCase):
         self.studio_song()
         self.assertGreater(self.window_size()[1], height)
         self.assertGreaterEqual(musicnote.root.winfo_height(), musicnote.root.winfo_reqheight())
-        self.addCleanup(musicnote.notes_only_var.set, False)
-        musicnote.notes_only_btn.invoke()   # no items: their place in the window goes too
+        musicnote.notes_only_var.set(True)
+        musicnote.load_song(musicnote.saved["song_path"])   # no items: their place in the window goes too
         self.assertEqual(self.window_size(), (width + 50, height))
 
     def test_in_a_window_too_low_for_everything_only_the_log_gets_smaller(self):
@@ -1144,7 +1145,7 @@ class MacroTest(unittest.TestCase):
         return path
 
     def load_repeating(self, folded):
-        musicnote.repeat_var.set(folded)
+        musicnote.chain_var.set("repeats" if folded else "normal")
         musicnote.load_song(self.repeating_song())
 
     def test_repeats_are_off_until_ticked(self):
@@ -1165,20 +1166,17 @@ class MacroTest(unittest.TestCase):
 
     def test_ticking_repeats_plans_the_loaded_song_again_and_unticking_brings_it_back(self):
         self.load_repeating(False)
-        musicnote.repeat_btn.invoke()
+        musicnote.chain_btns["repeats"].invoke()
         self.assertEqual(len(musicnote.chain), 24)
-        musicnote.repeat_btn.invoke()
+        musicnote.chain_btns["normal"].invoke()
         self.assertEqual(len(musicnote.chain), 32)
 
     def test_repeats_cannot_be_ticked_during_a_run(self):
         self.load_repeating(False)
         musicnote.is_running = True
-        musicnote.repeat_btn.invoke()
-        self.assertEqual((musicnote.repeat_var.get(), len(musicnote.chain)), (False, 32))
+        musicnote.chain_btns["repeats"].invoke()
+        self.assertEqual((musicnote.chain_var.get(), len(musicnote.chain)), ("normal", 32))
         self.assertIn("Can't", self.output())
-
-    def test_repeats_are_saved_with_the_other_settings(self):
-        self.assertIn("repeat", musicnote._saved_vars())
 
     def play_in_game(self, links, cleared=False):
         """What the recorded clicks do to a grid with these delay -> delay links, as the game does it: click a delay, then
@@ -1280,6 +1278,8 @@ class MacroTest(unittest.TestCase):
                       pynbs.Note(99, 0, 16, 45), pynbs.Note(99, 1, 16, 46), pynbs.Note(299, 0, 17, 45, pitch=100)]
         path = os.path.join(tempfile.mkdtemp(), "studio.nbs")
         song.save(path)
+        musicnote.chain_var.set("exact")
+        musicnote.notes_only_var.set(False)   # game sounds are switched off for the player, the code for them stays
         musicnote.load_song(path)
         musicnote.update_mapping()
 
@@ -1309,26 +1309,31 @@ class MacroTest(unittest.TestCase):
         for cell, item in ((3, (40, 500)), (3, (50, 500)), (5, (60, 500))):
             self.assertEqual(clicks[clicks.index(item) - 1], cells[cell])
 
-    def test_notes_only_plans_the_song_without_its_game_sounds_and_unticking_brings_them_back(self):
+    def test_game_sounds_are_always_left_out_for_now(self):
         self.studio_song()
-        self.addCleanup(musicnote.notes_only_var.set, False)
+        path = musicnote.saved["song_path"]
+        state = checkpoint.default_state()
+        state.update(song_path=path)
+        state["settings"].update(notes_only=False, chain="exact")   # saved by a test version
+        checkpoint.save_state(musicnote.STATE_PATH, state)
+        musicnote.notes_only_var.set(True)   # as at every start
+        musicnote.restore_state()
         musicnote.notes_only_btn.invoke()
+        self.assertTrue(musicnote.notes_only_var.get())
+        self.assertEqual(str(musicnote.notes_only_btn.cget("state")), "disabled")
         self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.56])   # no door, no jet, no delays for them
         self.assertEqual([n for n in musicnote.note_buttons if n not in musicnote.NOTE_NAMES], [])
         self.assertIn("Notes only: 3 game sound(s) left out", self.output())
-        self.assertNotIn("Game items", self.output())
-        self.assertNotIn("normal mode", self.output())
-        musicnote.notes_only_btn.invoke()
-        self.assertEqual(len(musicnote.chain), 6)
-        self.assertIn("Game items (3)", self.output())
+        for not_said in ("Game items", "normal mode"):
+            self.assertNotIn(not_said, self.output())
 
-    def test_straight_chain_is_one_line_left_to_right_whatever_the_song_has(self):
+    def test_the_normal_chain_is_one_line_left_to_right_whatever_the_song_has(self):
         self.studio_song()   # notes 0.01 s apart and a jet: both branch
-        self.addCleanup(musicnote.straight_var.set, False)
-        musicnote.straight_btn.invoke()
+        musicnote.chain_btns["normal"].invoke()
         self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.6, 1.0])
         self.assertEqual({c.to for c in musicnote.chain}, {None})
-        for said in ("1 note(s) play up to 0.04 s late", "1 jet(s) left out"):
+        for said in ("Chain: Normal, one line left to right", "1 note(s) play up to 0.04 s late", 'pick "0.01 s notes"',
+                     "1 jet(s) left out"):
             self.assertIn(said, self.output())
         for not_said in ("Make Song links them", "normal mode", "empty"):
             self.assertNotIn(not_said, self.output())
@@ -1336,35 +1341,47 @@ class MacroTest(unittest.TestCase):
             musicnote.note_positions[name] = [(10 + 10 * i, 500)]
         self.check_make_song()
         self.assertNotIn(UNBIND, self.clicks())
-        musicnote.straight_btn.invoke()
+        musicnote.chain_btns["exact"].invoke()
         self.assertEqual(len(musicnote.chain), 6)
-        self.assertNotIn("late", self.output())
-        self.assertNotIn("straight line", self.output())   # this one branches
+        self.assertIn("Chain: 0.01 s notes.", self.output())
+        for not_said in ("late", "Normal"):
+            self.assertNotIn(not_said, self.output())
 
-    def test_straight_chain_and_repeats_switch_each_other_off(self):
-        self.load_repeating(True)
-        self.addCleanup(musicnote.straight_var.set, False)
-        self.addCleanup(musicnote.repeat_var.set, False)
-        short = len(musicnote.chain)
-        musicnote.straight_btn.invoke()
-        self.assertFalse(musicnote.repeat_var.get())
-        self.assertEqual({c.to for c in musicnote.chain}, {None})
-        self.assertGreater(len(musicnote.chain), short)
-        self.assertIn("Straight chain is on: one line left to right, every note on time", self.output())
-        musicnote.straight_btn.invoke()   # the song is such a line anyway
-        self.assertNotIn("Straight chain is on", self.output())
-        self.assertIn("Chain: one straight line left to right", self.output())
-        musicnote.straight_btn.invoke()
-        musicnote.repeat_btn.invoke()
-        self.assertFalse(musicnote.straight_var.get())
-        self.assertEqual(len(musicnote.chain), short)
-        self.assertIn("straight", musicnote._saved_vars())
-        musicnote.is_running = True
-        self.addCleanup(setattr, musicnote, "is_running", False)
-        musicnote.straight_btn.invoke()
-        self.assertEqual((musicnote.straight_var.get(), musicnote.repeat_var.get()), (False, True))
+    def test_the_log_says_which_chain_is_picked_and_when_it_is_the_same_as_normal(self):
+        self.load_repeating(False)
+        normal = musicnote.chain
+        self.assertIn("Chain: Normal, one line left to right, every note on time", self.output())
+        musicnote.chain_btns["exact"].invoke()
+        self.assertEqual(musicnote.chain, normal)
+        self.assertIn("Chain: 0.01 s notes, but this song has none: the same line as Normal", self.output())
+        musicnote.load_song(self.save_notes((49, 45), (99, 46)))
+        musicnote.chain_btns["repeats"].invoke()
+        self.assertIn("Chain: Repeats, but this song has none: the same line as Normal", self.output())
+        musicnote.load_song(self.repeating_song())
+        self.assertIn("Chain: Repeats.", self.output())
+
+    def save_notes(self, *notes):
+        song = pynbs.new_file(tempo=100.0)
+        song.notes = [pynbs.Note(tick, 0, 0, key) for tick, key in notes]
+        path = os.path.join(tempfile.mkdtemp(), "notes.nbs")
+        song.save(path)
+        return path
+
+    def test_the_picked_chain_is_saved_and_repeats_of_an_older_version_stay_on(self):
+        self.assertIn("chain", musicnote._saved_vars())
+        for saved_settings, expected in (({}, "normal"), ({"repeat": True}, "repeats"), ({"repeat": False}, "normal"),
+                                         ({"repeat": True, "chain": "exact"}, "exact"), ({"chain": "?"}, "normal")):
+            musicnote.chain_var.set("normal")
+            state = checkpoint.default_state()
+            state["settings"].update(saved_settings)
+            checkpoint.save_state(musicnote.STATE_PATH, state)
+            musicnote.restore_state()
+            self.assertEqual(musicnote.chain_var.get(), expected, saved_settings)
 
     def test_the_log_gives_only_the_reasons_this_song_has_empty_delays_for(self):
+        musicnote.chain_var.set("exact")
+        musicnote.notes_only_var.set(False)
+
         def load(*notes):   # (tick at 100 t/s, instrument: 0 = note block, 16 = jet)
             song = pynbs.new_file(tempo=100.0)
             song.instruments = [pynbs.Instrument(16, "random jetsound", "")]
@@ -1381,12 +1398,7 @@ class MacroTest(unittest.TestCase):
         self.load_repeating(True)
         self.assertIn("(2 empty: repeats)", self.output())
 
-    def test_notes_only_cannot_be_ticked_during_a_run_and_is_saved(self):
-        self.studio_song()
-        musicnote.is_running = True
-        musicnote.notes_only_btn.invoke()
-        self.assertEqual((musicnote.notes_only_var.get(), len(musicnote.chain)), (False, 6))
-        self.assertIn("notes_only", musicnote._saved_vars())
+
 
     def test_item_points_come_back_after_a_restart(self):
         self.studio_song()

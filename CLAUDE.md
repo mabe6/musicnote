@@ -220,7 +220,7 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
   zwykłe okno otwarte później (zgłoszenie użytkownika).
 
-- "Notes only (skip game sounds)" (2026-12-19, prośba użytkownika): pole obok Repeats, zapisywane; piosenka planowana bez
+- "Notes only" (2026-12-19, prośba użytkownika; teraz zawsze włączone, patrz niżej): piosenka planowana bez
   dźwięków z gry i jetów (bez przycisków i delayów dla nich), log pisze, ile pominięto.
 - Rozmiar okna (2026-12-19, zgłoszenie użytkownika): po ręcznej zmianie rozmiaru Tk przestaje dopasowywać okno, więc robi to
   window_follows (Advanced i przyciski przedmiotów): rośnie / maleje o tyle, ile zajmuje zmiana, i podjeżdża w górę, gdy dół
@@ -242,13 +242,15 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   czekania przed Unbind block) zostawił piosenkę złą; różnica to pewnie to czekanie, ale nie zmierzone. Wniosek ze słuchu, nie z
   odczytu: jeden Unbind dla wielu delayów i wiele delayów do jednego działają. Dalej NIE sprawdzone w grze: pierwszy
   krok Make Song (te same kliki co Fix), nuty co 0,01 s, przedmioty z gry, jety.
-- Exe (2026-12-19): dist/music_macro_v3.0.exe = najnowsza wersja (z "Straight chain"); starsze i testowe w dist/old.
+- Exe: dist/music_macro_v3.1.exe (v3.0 jest wydane na GitHubie 2026-12-12); starsze i testowe w dist/old, opis wydania dist/opis_v3.1.md.
 
-- "Straight chain" (2026-12-19, prośba użytkownika: "opcja jak dawniej od lewej do prawej", szybkość i tutoriale): pole nad
-  Repeats, zapisywane, domyślnie wyłączone; wyklucza się z Repeats (włączenie jednego wyłącza drugie). plan_chain(straight=True):
-  nuty bliżej niż 0,05 s co 0,05 s, następne przerwy odrabiają; jety pominięte; Cell.to zawsze None. Log pisze, ile nut jest
-  spóźnionych i najwięcej o ile. Piosenka bez nut < 0,05 s ma bez Repeats ten sam plan w obu trybach. Na 163 piosenkach
-  (tylko plan): 102 są proste bez tej opcji; gęste pliki (Rush E) spóźniają się o dziesiątki sekund.
+- "Chain" (2026-12-20, v3.1): JEDEN wybór zamiast pól Repeats i "Straight chain" (użytkownik: "dlaczego są tak podobne w opisie i
+  nazwie"): Normal (domyślny; plan_chain(straight=True): jedna linia, nuty < 0,05 s co 0,05 s i odrabianie w następnych przerwach,
+  bez jetów, Cell.to zawsze None), 0.01 s notes (rozgałęzienia), Repeats (rozgałęzienia i powtórki). Piosenka bez gęstych nut i
+  powtórek daje w każdym trybie ten sam plan i log to mówi. Zapis: settings["chain"]; stare "repeat": true = Repeats. Na 163
+  piosenkach (tylko plan): 102 są proste w każdym razie; gęste pliki (Rush E) w Normal spóźniają się o dziesiątki sekund.
+- Notes only jest od 2026-12-20 NA STAŁE włączone i wyszarzone (prośba użytkownika, "chwilowo": dźwięki z gry nie są jeszcze
+  wspierane), niezapisywane. Kod przedmiotów i jetów zostaje, testy włączają go przez notes_only_var.set(False).
 
 - "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
   narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
