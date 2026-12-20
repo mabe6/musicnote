@@ -3,3 +3,11 @@ __pycache__/
 *.log.*
 progress.json
 dist/
+
+# BABFT Note Studio: what it writes, and the game's sounds (they are in the exe, not here)
+babft_note_studio/recent.json
+babft_note_studio/autosave/
+babft_note_studio/.ai/
+babft_note_studio/sounds/*/
+midi2nbs/sounds/*
+!midi2nbs/sounds/README.txt

@@ -79,6 +79,20 @@ py musicnote.py
 
 Tests: `py -m unittest discover`
 
+## BABFT Note Studio
+
+`babft_note_studio` is a note editor for the game, like Note Block Studio: open a MIDI, hear it with the game's sounds, fix what you want and save an `.nbs` for this macro. Its line at the bottom says when to choose **0.01 s notes**. `BABFT Note Studio.exe` from the release has everything in it. From source (details in its README, in Polish):
+
+```powershell
+py -m pip install numpy pynbs sounddevice
+```
+
+```powershell
+py babft_note_studio/studio.py
+```
+
+The game's recordings are not in this repository: without them, notes play Note Block Studio's harp or a plain tone.
+
 ## Help
 
 Ask me on Discord: **mabe5514**
