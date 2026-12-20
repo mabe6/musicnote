@@ -2,7 +2,7 @@
 
 Usage: py build_exe.py    (needs: py -m pip install pyinstaller numpy pynbs sounddevice, and ffmpeg)
 
-Only the code and the sounds go in; songs, autosave, recent.json, .ai and the listening files stay out. The sounds are
+Only the code and the sounds go in; songs, autosave and recent.json stay out. The sounds are
 turned into 16-bit 44.1 kHz WAV, which the studio reads without ffmpeg.
 """
 import shutil

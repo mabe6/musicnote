@@ -104,7 +104,9 @@ class NoNoteBlockStudioTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as said:
             samples = preview.load_samples(self.tmp / "empty")
         self.assertAlmostEqual(len(samples[45]) / RATE, 1.74, delta=0.01)
-        self.assertAlmostEqual(len(samples[57]) / RATE, 0.87, delta=0.01)  # an octave up, as the stand-ins are
+        self.assertAlmostEqual(len(samples[57]) / RATE, 1.74, delta=0.01)  # every row as long, as in the game
+        pitch = np.argmax(np.abs(np.fft.rfft(samples[57]))) * RATE / len(samples[57])
+        self.assertAlmostEqual(pitch, 740, delta=2)  # an octave over F#12
         self.assertLessEqual(np.abs(samples[45]).max(), 1)
         self.assertIn("plain tone", said.getvalue())
 

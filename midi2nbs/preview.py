@@ -2,7 +2,7 @@
 
 Usage: python preview.py song.nbs [out.wav] [--sounds DIR]
 
-Note times and skipped notes come from the macro's own planner (../musicnote/timing.py), so a file edited in
+Note times and skipped notes come from the macro's own planner (the macro's timing.py), so a file edited in
 Note Block Studio sounds like what the macro would build from it. DIR (default: sounds/ next to this file) holds
 recordings named like the macro's notes: F#0.wav, F#12.wav, F#24.wav, ... A note without its own recording is
 the nearest recorded one, pitch-shifted. The game's ~3 ms per delay is not simulated.
@@ -21,7 +21,7 @@ sys.path[:0] = [str(HERE.parent / "musicnote"), str(HERE.parent)]  # next to the
 import timing  # the macro's planner: same rounding, same limits
 
 RATE = 44100
-NBS_DIR = Path(r"D:\PROGRAMY\Minecraft Note Block Studio")  # for its ffmpeg and stand-in harp
+NBS_DIR = Path(r"D:\PROGRAMY\Minecraft Note Block Studio")  # yours here: its ffmpeg and stand-in harp
 STAND_IN = HERE / "sounds" / "F#12.wav"  # where there is no harp either: the game's own note
 
 
@@ -75,10 +75,10 @@ def decode(path):
     return data[loud[0]:]
 
 
-def plain_tone(seconds=1.74):
-    """F#12 (370 Hz) fading out as long as the game's note rings: for a computer with no recordings at all."""
+def plain_tone(hz=369.99, seconds=1.74):
+    """A note (F#12: 370 Hz) fading out as long as the game's note rings: for a computer with no recordings at all."""
     t = np.arange(round(seconds * RATE)) / RATE
-    return 0.5 * np.sin(2 * np.pi * 369.99 * t) * np.exp(-3 * t) * np.minimum(1, t / 0.005)  # 5 ms: no click
+    return 0.5 * np.sin(2 * np.pi * hz * t) * np.exp(-3 * t) * np.minimum(1, t / 0.005)  # 5 ms: no click
 
 
 def load_samples(folder):
@@ -91,7 +91,8 @@ def load_samples(folder):
         harp = NBS_DIR / "Data" / "Sounds" / "harp.ogg"
         stand_in = next((p for p in (harp, STAND_IN) if p and p.exists()), None)
         print(f"NO GAME RECORDINGS in {folder}: using {stand_in or 'a plain tone'} as a stand-in")
-        recorded = {45: decode(stand_in) if stand_in else plain_tone()}  # all are F#12
+        recorded = ({45: decode(stand_in)} if stand_in else  # both are F#12
+                    {k: plain_tone(369.99 * 2 ** ((k - 45) / 12)) for k in keys.values()})  # each row as long, as in the game
     samples = {}
     for key in range(timing.NOTE_MIN, timing.NOTE_MAX + 1):
         source = min(recorded, key=lambda k: abs(k - key))

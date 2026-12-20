@@ -91,7 +91,9 @@ py -m pip install numpy pynbs sounddevice
 py babft_note_studio/studio.py
 ```
 
-The game's recordings are not in this repository: without them, notes play Note Block Studio's harp or a plain tone.
+The game's recordings are not in this repository: without them, notes play a plain tone (or Note Block Studio's harp, if `NBS_DIR` in `midi2nbs/preview.py` is its folder). Anything but a 16-bit WAV needs ffmpeg.
+
+Tests: `py -m unittest discover` in `babft_note_studio` and in `midi2nbs`.
 
 ## Help
 

@@ -976,7 +976,7 @@ class StudioTest(unittest.TestCase):
 
     def test_only_the_note_block_changes_pitch_a_game_sound_is_the_same_on_every_row(self):
         note, drum = self.app.samples(N), self.app.samples("drum")
-        self.assertNotEqual(len(note[33]), len(note[45]))
+        self.assertFalse(np.array_equal(note[33], note[45]))  # another pitch (with no recordings, the same length)
         for key in (33, 40, 57):
             np.testing.assert_array_equal(drum[key], drum[45])
 

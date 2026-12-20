@@ -1174,7 +1174,7 @@ class Studio:
 
     def render(self, events, samples):
         """[(second, key, instrument[, seconds held])] -> audio; no events, no sound. A note block rings to its end even
-        when it sounds again (the user's choice, 17.12); a game sound that sounds again cuts what it still rang (one
+        when it sounds again (chosen by ear); a game sound that sounds again cuts what it still rang (one
         block per instrument and row). A held sound (jet) sounds exactly as long as it is held, going round its
         recording, and then stops."""
         rate, fade, last, plan = preview.RATE, round(Player.FADE * preview.RATE), {}, []

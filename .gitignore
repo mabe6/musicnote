@@ -8,6 +8,9 @@ dist/
 babft_note_studio/recent.json
 babft_note_studio/autosave/
 babft_note_studio/.ai/
-babft_note_studio/sounds/*/
+babft_note_studio/nagrania/
+babft_note_studio/podglad/
+babft_note_studio/sounds/*
+!babft_note_studio/sounds/README.txt
 midi2nbs/sounds/*
 !midi2nbs/sounds/README.txt

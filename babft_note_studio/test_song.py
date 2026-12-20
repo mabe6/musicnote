@@ -157,11 +157,11 @@ class FileTest(unittest.TestCase):
             {35: (None, 45), 36: (None, 45), 38: (None, 45), 42: (None, 45), 49: (None, 45), 87: (None, 45)}))
         parts, drums = song.suggest(src, have, game=True)
         self.assertEqual(parts[(2, 127)], ("cannon shot", 0))  # Gunshot: the cannon
-        # drums left out: no game sound is like one (measured 17.12; Megalovania with them: "awful")
+        # drums left out: no game sound is like one (measured; Megalovania with them sounded bad)
         self.assertEqual(set(drums.values()), {(None, 45)})
 
     def test_melody_on_top_keeps_the_rest_under_it_with_at_most_two_notes_and_one_block_a_note(self):
-        # Erika (19.12, the user: "where is the main line?"): the melody, 2-5 notes a second, went under 15 a second of
+        # Erika: the melody, 2-5 notes a second, went under 15 a second of
         # chords and of a bass folded up into it; every note in the game is as loud and rings 1.7 s
         melody = (72, 74, 76, 74, 72)
         lead = [note(50 * i, p) for i, p in enumerate(melody)]
@@ -172,7 +172,7 @@ class FileTest(unittest.TestCase):
         tops = {(5 + 50 * i, p - 21, N) for i, p in enumerate(melody)}
         # the bass folded up to 60, then the highest under the melody: 67; 64 left out; 79 was over the melody
         self.assertEqual(notes, tops | {(5 + 50 * i, k, N) for i in range(5) for k in (39, 46)})
-        self.assertEqual(counts, {})  # one block a note (two, louder, filled the game's limit: the user, 19.12)
+        self.assertEqual(counts, {})  # one block a note (two, louder, filled the game's limit)
         self.assertIn("melody on top: track 1; under it at most 2 notes", " | ".join(report))
         self.assertEqual(song.load(src)[4], {})  # not asked: as before
 
@@ -232,7 +232,7 @@ class FileTest(unittest.TestCase):
         self.assertEqual(s.counts, {(10, 45, N): 2})
 
     def test_fewer_clicks_keeps_the_sounds_ringing_at_once_and_each_chord_under_a_limit(self):
-        # the user (19.12): the game cuts sounds when too many ring at once (each 1.7 s), lightly in most songs, so
+        # the game cuts sounds when too many ring at once (each 1.7 s), lightly in most songs, so
         # badly in Rush E that the music is lost; and a huge chord is better made smaller
         chord = range(55, 69)  # 14 notes, keys 34 ... 47
         line = [note(300 + 2 * i, 54 + i % 25) for i in range(song.VOICES + 10)]  # one note each 0.02 s: all in 1.6 s

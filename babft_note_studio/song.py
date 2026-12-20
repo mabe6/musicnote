@@ -29,12 +29,12 @@ SPEED_MIN, SPEED_MAX = 10, 1000  # percent
 DRUMS = {2, 3, 4}     # Note Block Studio's bass drum, snare and click
 HELD = {"random jetsound"}  # sounds as long as it is powered: each note has a length, its delay's value (0.01 s)
 HOLD = 100            # the length a new one gets: 1 s
-# The game cuts sounds when too many ring at once (user, 19.12: a little is fine, in Rush E the music was lost; also a
-# Roblox benchmark: past a few hundred sounds, audio drops out). Each note rings RING, the note block's sound. Peaks over
-# the 156 songs in musicnote/Music: most under 70, Erika 71, Universal Collapse 68; Rush E 2226, ROUND AND ROUND 855.
+# The game cuts sounds when too many ring at once (a little is fine, in Rush E the music is lost; also a Roblox
+# benchmark: past a few hundred sounds, audio drops out). Each note rings RING, the note block's sound. Peaks over 156
+# MIDI songs tested: most under 70, Erika 71, Universal Collapse 68; Rush E 2226, ROUND AND ROUND 855.
 MELODY, UNDER = 0.7, 2  # _melody_on_top: a melody track's share of top notes; notes under
 SAME = 2  # 0.01 s: the same note again this soon is not heard as a second one (reduced)
-RING, VOICES, CHORD = 174, 70, 12  # 0.01 s; sounds ringing at once; notes at one moment (user: 12 is still ok)
+RING, VOICES, CHORD = 174, 70, 12  # 0.01 s; sounds ringing at once; notes at one moment (12 still sounds fine)
 
 # General MIDI names, as Note Block Studio's MIDI import window shows them (its midi_instruments.gml)
 GM = ('Acoustic Grand Piano', 'Bright Acoustic Piano', 'Electric Grand Piano', 'Honky-tonk Piano', 'Electric Piano 1',
@@ -70,7 +70,7 @@ DRUM_NAMES = dict(enumerate((
 
 # Drums are left out even with game sounds: none is like a drum (17.12, against Windows' GM drums: a bass drum's sound is
 # at 60-80 Hz and over in 0.1 s, the lowest game sound is at 150 Hz and rings 0.4-0.9 s; hi-hats are at 8-9 kHz, the
-# brightest game sound at 4 kHz). Megalovania with a wooden door and a glue splat for them: "awful", twice.
+# brightest game sound at 4 kHz). Megalovania with a wooden door and a glue splat for them sounded bad.
 GAME_PATCHES = {115: "camera shutter switch", 116: "door wooden", 117: "blast magnet close", 118: "splat glueblock",
                 119: "pew reverse", 125: "motor loop", 127: "cannon shot"}  # MIDI instruments with no tune to keep
 
@@ -183,8 +183,8 @@ def midi_parts(path):
 def suggest(path, instruments, game=False):
     """What the import window starts with, in load's terms: ({(channel, patch): (instrument, octaves)}, {drum note:
     (instrument or None, key)}). Every part is the note block, none moved on its own: load moves the whole song to
-    where most notes fit the game's 25 (a part moved alone could go over the melody: Erika, 19.12; over the 156 songs
-    in musicnote/Music the top line is right at 90.5 % of onsets this way, 88.6 % with each part moved to fit). With
+    where most notes fit the game's 25 (a part moved alone could go over the melody, as in Erika; over 156 MIDI songs
+    tested, the top line is right at 90.5 % of onsets this way, 88.6 % with each part moved to fit). With
     game, the tuneless MIDI instruments get the game sound that suits them, when it is among the instruments. Drums
     are left out (a game sound can still be chosen for one by hand)."""
     events = midi2nbs.parse_midi(Path(path).read_bytes())[1]
@@ -196,11 +196,11 @@ def suggest(path, instruments, game=False):
 
 
 def _melody_on_top(raw, track_of, shift):
-    """(raw, the melody's tracks) with the melody on top: Erika (19.12) had its tune
+    """(raw, the melody's tracks) with the melody on top: Erika had its tune
     under chords and a bass folded up into it, and every note in the game is as loud and rings 1.7 s. The melody is
     the top note of the tracks whose top note is the song's top note at MELODY of their moments. The
     other note-block notes stay under the melody note still ringing (an octave down, or left out), at most UNDER at a
-    moment: the lowest and the highest. One block a note: two were louder, but filled the game's limit (user, 19.12)."""
+    moment: the lowest and the highest. One block a note: two were louder, but filled the game's limit."""
     lo, hi = midi2nbs.LO, midi2nbs.HI
     at, rest_of = {}, []
     for (column, pitch, instrument), track in zip(raw, track_of):
