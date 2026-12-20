@@ -2,6 +2,7 @@
 
 Czasy delayów trzymamy w setnych sekundy (int), bo gra ma krok 0,01 s i tak unikamy błędów floatów.
 """
+import bisect
 import math
 from collections import namedtuple
 
@@ -16,13 +17,16 @@ NOTE_MAX = 57
 DELAY_MIN_CS = 5      # 0,05 s — limit gry
 DELAY_MAX_CS = 1000   # 10 s — limit gry
 
-# tick None = pusty delay (przerwa > 10 s albo przerwa na powtórzony fragment);
+# tick None = pusty delay (przerwa > 10 s, start, początek jetu albo przerwa na powtórzony fragment), (tick, n) = jet;
 # to = numery delayów, które ten delay odpala; None = tylko następny w siatce (zwykły łańcuch)
 Cell = namedtuple("Cell", "value_cs tick to", defaults=(None,))
 Batch = namedtuple("Batch", "note slot cells connections_before")
 
 
 def note_name(key):
+    """Name of a note block's key; a game item is already named ("door wooden F#12")."""
+    if isinstance(key, str):
+        return key
     return NOTE_NAMES[key - NOTE_MIN] if NOTE_MIN <= key <= NOTE_MAX else f"Unknown({key})"
 
 
@@ -38,34 +42,123 @@ def song_time(tick, tempo, tempo_changes):
     return total + (tick - cursor) / current
 
 
-def plan_chain(notes_by_tick, tempo, tempo_changes):
-    """Komórki łańcucha w kolejności siatki. Zaokrągla czas od początku piosenki, nie każdy delay osobno.
+HELD = {"random jetsound"}   # game items that sound while their delay is on (the studio's song.HELD)
+HOLD_CS = 100                 # a jet's length when the file has none (the studio's song.HOLD)
 
-    Delay ticka t kończy się w song_time(t + 1) (tak jak dotąd: pierwszy delay liczy też tick 0).
+
+def _at(tick, tempo, tempo_changes):
+    """Czas nuty ticka w setnych s: koniec ticka, zaokrąglony od początku piosenki."""
+    return math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 + 0.5)
+
+
+def plan_chain(notes_by_tick, tempo, tempo_changes, held=None, straight=False):
+    """Komórki łańcucha w kolejności siatki, tak jak buduje je studio (babft_note_studio song.plan).
+
+    Czas nuty ticka t = song_time(t + 1), zaokrąglony od początku piosenki (pierwszy delay liczy też tick 0). Każdy delay
+    odpala ostatni delay, który kończy się co najmniej 0,05 s przed nim: dalsze nuty dają zwykły prosty łańcuch, a nuty
+    bliżej siebie wiszą na jednym wcześniejszym delayu (dwa delaye odpalone razem, z wartościami różnymi o 0,01 s, grają
+    co 0,01 s). Każda nuta przechodzi więc przez tyle delayów, ile nuta odpalona razem z nią, i nigdy nie przez mniej niż
+    wcześniejsza: narzut gry (ok. 3 ms na delay) nie zmienia kolejności nut. Przerwa > 10 s: puste delaye po drodze.
+    held = {klucz: długość w setnych s}: jet (klucz (tick, n) w notes_by_tick) gra, dopóki jego delay jest włączony,
+    więc ma własny delay w trybie normalnym (nie Legacy) o wartości = długość, odpalany przez delay łańcucha w chwili
+    czas − długość (pusty, jeśli tam nie ma nuty). Za długi jet na początku = piosenka startuje później po przycisku.
+    Siatka trzyma razem delaye, które odpalają się po kolei, więc mało łączy różni się od prostej linii (Cell.to).
+    straight (bez jetów): zawsze jedna prosta linia; nuty bliżej niż 0,05 s grają co 0,05 s, a nadwyżkę odrabiają
+    następne przerwy.
     """
-    cells, prev = [], 0
-    for tick in sorted(t for t, keys in notes_by_tick.items() if keys):
-        target = math.floor(song_time(tick + 1, tempo, tempo_changes) * 100 + 0.5)
-        gap = target - prev
-        if gap < DELAY_MIN_CS:
-            cells.append(Cell(DELAY_MIN_CS, tick))  # nadwyżkę odrobią następne delaye
-            prev += DELAY_MIN_CS
-            continue
-        parts = math.ceil(gap / DELAY_MAX_CS)
-        for i in range(parts):
-            value = gap * (i + 1) // parts - gap * i // parts
-            cells.append(Cell(value, tick if i == parts - 1 else None))
-        prev = target
-    return cells
+    held = held or {}
+
+    def at(key):
+        return _at(key if key not in held else key[0], tempo, tempo_changes)
+
+    ticks, last = {}, -DELAY_MIN_CS  # time -> ticks that play then
+    for key in sorted(key for key, keys in notes_by_tick.items() if keys and key not in held):
+        last = max(at(key), last + DELAY_MIN_CS) if straight else at(key)
+        ticks.setdefault(last, []).append(key)
+    jets = [(key, at(key), held[key]) for key in sorted(held, key=lambda key: (at(key), key))]
+    return _connect(ticks, jets)
+
+
+def _connect(ticks, jets):
+    """Łańcuch dla {czas w setnych s: ticki} (bez ticków = pusty delay w tej chwili) i jetów [(klucz, czas, długość)]."""
+    for _, time, length in jets:
+        ticks.setdefault(time - length, [])
+    if not ticks:
+        return []
+    onsets = sorted(ticks)
+    cells, parents, times, by_time = [], [], [], []  # by_time: (time, cell), sorted
+
+    def add(value, parent, tick, time, chain=True):
+        cells.append(Cell(value, tick))
+        parents.append(parent)
+        times.append(time)
+        if chain:  # a jet starts nothing
+            bisect.insort(by_time, (time, len(cells) - 1))
+
+    lead = max(0, DELAY_MIN_CS - onsets[0])
+    if len(ticks[onsets[0]]) > 1 or len(onsets) > 1 and onsets[1] - onsets[0] < DELAY_MIN_CS:
+        lead = max(lead, 2 * DELAY_MIN_CS - onsets[0])  # only one delay hangs off the start button
+        add(DELAY_MIN_CS, None, None, DELAY_MIN_CS)
+    last = {}  # onset -> its delay
+    for onset in onsets:
+        target = onset + lead
+        for tick in sorted(ticks[onset]) or [None]:
+            i = bisect.bisect_right(by_time, (target - DELAY_MIN_CS, math.inf)) - 1
+            parent = by_time[i][1] if i >= 0 else None
+            base = 0 if parent is None else times[parent]
+            parts = math.ceil((target - base) / DELAY_MAX_CS)
+            for n in range(1, parts + 1):
+                time = base + (target - base) * n // parts
+                add(time - (0 if parent is None else times[parent]), parent, tick if n == parts else None, time)
+                parent = len(cells) - 1
+            last[onset] = parent
+    for key, time, length in jets:
+        add(length, last[time - length], key, time + lead, chain=False)
+    return _grid_order(cells, parents)
+
+
+def _grid_order(cells, parents):
+    """Delaye po kolei w siatce: każdy z dzieci odpalanych przez delay zaczyna ciąg zaraz po nim (najkrótszy najpierw,
+    więc siatka zostaje mniej więcej w kolejności czasu). Łącze różne od prostej linii ma tylko delay, który odpala
+    więcej niż jeden albo kończy ciąg; to = numery odpalanych w nowej kolejności."""
+    children, size = [[] for _ in cells], [1] * len(cells)
+    for i in range(len(cells) - 1, 0, -1):  # a parent always comes before its children
+        children[parents[i]].append(i)
+        size[parents[i]] += size[i]
+    order, stack = [], [0]
+    while stack:
+        i = stack.pop()
+        order.append(i)
+        stack.extend(sorted(children[i], key=lambda c: (-size[c], -c)))  # the smallest is taken next
+    where = {old: new for new, old in enumerate(order)}
+    chain = []
+    for new, old in enumerate(order):
+        kids = sorted(where[c] for c in children[old])
+        straight = [new + 1] if new + 1 < len(order) else []
+        chain.append(cells[old]._replace(to=None if kids == straight else tuple(kids)))
+    return chain
+
+
+def late_cs(chain, tempo, tempo_changes):
+    """O ile setnych s później niż w piosence, licząc od pierwszej nuty, gra każdy delay z nutami (plan_chain straight)."""
+    late = [round(time * 100) - _at(cell.tick, tempo, tempo_changes)
+            for time, cell in zip(cell_times(chain), chain) if cell.tick is not None]
+    return [cs - late[0] for cs in late]
+
+
+def held_cells(chain):
+    """Delaye jetów (klucz (tick, n)): w trybie normalnym, nie Legacy."""
+    return [i for i, cell in enumerate(chain) if isinstance(cell.tick, tuple)]
 
 
 REPEAT_MIN = 10   # komórek w powtórzonym fragmencie: krótszy oszczędza mniej, niż kosztują jego dodatkowe łącza
 
 
-def find_repeats(tokens, min_len):
-    """[(długość, [starty])]: odcinki min_len+ równych tokenów, które występują 2+ razy bez nakładania.
+def find_repeats(tokens, min_len, max_len, usable):
+    """[(długość, [starty])]: odcinki min_len..max_len równych tokenów, które występują 2+ razy bez nakładania.
 
     Najdłuższe pierwsze, token należy do jednego odcinka. Start 0 pomijamy: nic nie odpaliłoby go z łańcucha.
+    usable(długość, starty) zwraca starty, które da się złożyć; reszta zostaje wolna dla krótszych odcinków.
     """
     n, ids = len(tokens), {}
     seq = [ids.setdefault(t, len(ids)) + 1 for t in tokens]
@@ -75,7 +168,7 @@ def find_repeats(tokens, min_len):
         prefix.append((prefix[-1] * base + s) % mod)
         power.append(power[-1] * base % mod)
     used, found = [False] * n, []
-    for length in range(n // 2, min_len - 1, -1):
+    for length in range(min(n // 2, max_len), min_len - 1, -1):
         by_hash = {}
         for start in range(1, n - length + 1):
             by_hash.setdefault((prefix[start + length] - prefix[start] * power[length]) % mod, []).append(start)
@@ -89,6 +182,7 @@ def find_repeats(tokens, min_len):
                     if start >= end and not any(used[start:start + length]):
                         picked.append(start)
                         end = start + length
+                picked = usable(length, picked) if len(picked) > 1 else []
                 if len(picked) > 1:
                     for start in picked:
                         used[start:start + length] = [True] * length
@@ -99,58 +193,96 @@ def find_repeats(tokens, min_len):
 def fold_repeats(chain, notes_by_tick, min_len=REPEAT_MIN):
     """Powtórzony fragment budujemy raz (nuty łączymy raz), a łańcuch odpala go z każdego miejsca, w którym gra.
 
-    Fragment to "gwiazda": każda jego nuta ma własny delay o czasie od początku fragmentu (suma wartości komórek do tej
-    nuty), a wszystkie odpala jeden delay tuż przed fragmentem. Linia główna czeka na fragment na JEDNYM delayu o czasie
-    całego fragmentu. Ten delay i delay ostatniej nuty fragmentu mają tę samą wartość i startują razem, więc kończą się
-    razem w każdym modelu narzutu gry (ok. 3 ms na delay), a każda nuta dostaje narzut tylko jednego delaya: nic nie trzeba
-    dodawać ani mierzyć. Czas każdej nuty jak w prostym łańcuchu (cell_times).
+    Fragment to "gwiazda": każda jego nuta ma własny delay o czasie od startu fragmentu, a wszystkie odpala jeden delay
+    linii głównej tuż przed fragmentem. Nuty w fragmencie mogą więc grać co 0,01 s. Linia główna czeka na fragment na
+    JEDNYM delayu o czasie całego fragmentu. Ten delay i delay ostatniej nuty fragmentu mają tę samą wartość i startują
+    razem, więc kończą się razem w każdym modelu narzutu gry (ok. 3 ms na delay), a każda nuta dostaje narzut tylko
+    jednego delaya: nic nie trzeba dodawać ani mierzyć. Czas każdej nuty jak bez składania (cell_times).
+    Powtórek szukamy w kolejności czasu (token = odstęp od poprzedniej chwili i jej nuty), resztę łączy _connect. Gdy
+    pierwsza nuta fragmentu gra mniej niż 0,05 s po poprzedniej, odpala go dodatkowy pusty delay 0,05 s przed nią.
     Warunki: fragment trwa najwyżej DELAY_MAX_CS (nuty mają czas od startu w jednym delayu), a kolejne zagranie zaczyna
     się najwcześniej po podwójnym czasie fragmentu (delay jest zajęty przez swoją wartość po odpaleniu, więc wcześniejsze
-    zagranie zgubiłoby nuty): bliższe zagranie zostaje zwykłymi komórkami. Fragmenty stoją na końcu siatki.
+    zagranie zgubiłoby nuty). Dłuższa powtórka i pętla grana bez przerwy składają się więc z kilku krótszych fragmentów.
+    Fragmenty stoją na końcu siatki.
+    Chwila, w której startuje jet, nie wchodzi do fragmentu: jet potrzebuje delaya linii głównej.
     """
-    tokens = [(c.value_cs, tuple(sorted(notes_by_tick[c.tick])) if c.tick is not None else ()) for c in chain]
-    ends = []
-    for c in chain:
-        ends.append((ends[-1] if ends else 0) + c.value_cs)
-    stretches = []   # (length, starts, whole time)
-    for length, starts in find_repeats(tokens, min_len):
-        total = sum(c.value_cs for c in chain[starts[0]:starts[0] + length])
+    ticks, jets = {}, []
+    for cell, seconds in zip(chain, cell_times(chain)):
+        time = round(seconds * 100)
+        if isinstance(cell.tick, tuple):
+            jets.append((cell.tick, time, cell.value_cs))
+        else:
+            ticks.setdefault(time, []).extend([] if cell.tick is None else [cell.tick])
+    onsets, jet_starts = sorted(ticks), {time - length for _, time, length in jets}
+    gaps = [b - a for a, b in zip([0] + onsets, onsets)]
+    tokens = [("jet", i) if t in jet_starts else
+              (gaps[i], tuple(tuple(sorted(map(str, notes_by_tick[tick]))) for tick in ticks[t]))
+              for i, t in enumerate(onsets)]
+
+    def lead_total(i, length):   # from the delay that starts the fragment to its first and its last note
+        lead = max(gaps[i], DELAY_MIN_CS)
+        return lead, lead + onsets[i + length - 1] - onsets[i]
+
+    def usable(length, starts):
+        lead, total = lead_total(starts[0], length)
         kept = []
-        for start in starts:
-            if not kept or ends[start - 1] - ends[kept[-1] - 1] >= 2 * total:
-                kept.append(start)
-        if total <= DELAY_MAX_CS and len(kept) > 1:
-            stretches.append((length, kept, total))
-    if not stretches:
+        for i in starts if total <= DELAY_MAX_CS else ():
+            start = onsets[i] - lead   # a new delay too early would push the whole song later
+            if (gaps[i] == lead or start - onsets[0] >= DELAY_MIN_CS or min(start, onsets[0]) >= 2 * DELAY_MIN_CS) \
+                    and (not kept or onsets[i] - onsets[kept[-1]] >= 2 * total):
+                kept.append(i)
+        return kept
+
+    main, fragments, starters = dict(ticks), [], {}   # starters: time of a main delay -> the fragment cells it fires
+    added = []   # times at which the main line needs an empty delay: a fragment's start and its end
+    max_len = max((bisect.bisect_right(onsets, t + DELAY_MAX_CS) - i for i, t in enumerate(onsets)), default=0)
+    for length, kept in find_repeats(tokens, min_len, max_len, usable):
+        lead, _ = lead_total(kept[0], length)
+        cells = [Cell(t - onsets[kept[0]] + lead, tick, ())
+                 for t in onsets[kept[0]:kept[0] + length] for tick in ticks[t]]
+        for i in kept:
+            starters.setdefault(onsets[i] - lead, []).extend(range(len(fragments), len(fragments) + len(cells)))
+            added.append(onsets[i] - lead)
+            end = i + length
+            if end == len(onsets) or gaps[end] >= DELAY_MIN_CS:  # else no later note could hang off it
+                added.append(onsets[end - 1])
+            for t in onsets[i:end]:
+                del main[t]
+        fragments += cells
+    if not fragments:
         return chain
-    which = {start: k for k, (_, starts, _) in enumerate(stretches) for start in starts}
-    main, starters, i = [], {}, 0
-    while i < len(chain):
-        k = which.get(i)
-        if k is None:
-            main.append(chain[i])
-            i += 1
-            continue
-        length, _, total = stretches[k]
-        starters.setdefault(len(main) - 1, []).append(k)
-        main.append(Cell(total, None))
-        i += length
-    fragments, first = [], []
-    for length, starts, _ in stretches:
-        first.append([len(main) + len(fragments) + n for n in range(length)])
-        offset = 0
-        for c in chain[starts[0]:starts[0] + length]:
-            offset += c.value_cs
-            fragments.append(Cell(offset, c.tick, ()))
-    for cell, ks in starters.items():
-        main[cell] = main[cell]._replace(to=(cell + 1, *(j for k in ks for j in first[k])))
-    main[-1] = main[-1]._replace(to=())
+    for time in added:
+        main.setdefault(time, [])
+    main = _connect(main, jets)
+    main[-1] = main[-1]._replace(to=main[-1].to or ())
+    at = {round(t * 100): i for i, t in enumerate(cell_times(main)) if not isinstance(main[i].tick, tuple)}
+    for time, cells in starters.items():
+        i = at[time]
+        own = main[i].to if main[i].to is not None else (i + 1,)
+        main[i] = main[i]._replace(to=(*own, *(len(main) + j for j in cells)))
     return main + fragments
+
 
 def chain_edges(chain):
     """[(z, do)]: połączenia delay → delay; komórka łączy się z następną, chyba że jej `to` mówi inaczej."""
     return [(i, j) for i, cell in enumerate(chain)
             for j in (cell.to if cell.to is not None else ((i + 1,) if i + 1 < len(chain) else ()))]
+
+
+def odd_delays(chain, first_cell=0):
+    """Delaye, które odpala coś innego niż poprzedni w siatce. Gdy Make Song je odepnie (Unbind block) i zrobi ich łącza od
+    nowa (link_groups), łańcuch połączony po kolei jest jak w planie, niezależnie od tego, jak były połączone przedtem:
+    znika też złe łącze od poprzedniego. Delaya 1 (przycisk startu) to nigdy nie dotyczy."""
+    return sorted({b for a, b in chain_edges(chain) if b != a + 1 and b >= first_cell})
+
+
+def link_groups(chain, cells):
+    """[([z, ...], do)]: łącza dotykające tych delayów. Kilka zaznaczonych (Ctrl) łączy z jednym jeden klik."""
+    cells, groups = set(cells), {}
+    for a, b in chain_edges(chain):
+        if a in cells or b in cells:
+            groups.setdefault(b, []).append(a)
+    return [(sources, b) for b, sources in sorted(groups.items())]
 
 
 def plan_batches(chain, notes_by_tick, first_cell=0):
@@ -373,7 +505,13 @@ def build_seconds(batches, frame_s, base_s, per_cell_s, per_connection_s):
                for b in batches)
 
 
-def delay_seconds(groups, frame_s, value_wait_s):
-    """Grupa narzędzia 6: 6 klawiszy po 2 klatki, czekanie przed polem, kliki w delaye i pole, Shift."""
-    return sum(12 * frame_s + value_wait_s + (len(cells) + 1) * 3 * frame_s
+def link_seconds(counts, frame_s, base_s, per_cell_s, value_wait_s):
+    """Łączenie delayów spoza prostej linii; counts = ile delayów zaznacza każdy krok (jak partia w build_seconds).
+    Pierwszy krok to Unbind block: czekanie przed nim i po nim."""
+    return 2 * (value_wait_s + counts[0] * per_cell_s) + build_seconds([Batch("", 0, range(n), 0) for n in counts], frame_s, base_s, per_cell_s, 0)
+
+
+def delay_seconds(groups, frame_s, value_wait_s, per_cell_s):
+    """Grupa narzędzia 6: 8 klawiszy po 2 klatki, 4 czekania (dwa dłuższe o zaznaczone delaye), kliki w delaye i pole, Shift."""
+    return sum(16 * frame_s + 4 * value_wait_s + 2 * len(cells) * per_cell_s + (len(cells) + 1) * 3 * frame_s
                + (4 * frame_s if len(cells) > 1 else 0) for _, cells in groups)

@@ -20,6 +20,7 @@ def default_state():
         "song_path": None,
         "settings": {},        # GUI values by name
         "progress": {},        # "build" / "delays" -> {"id", "done", "dirty"}
+        "linked": [],          # delays (from 0) the macro gave other links than a chain laid left to right has
     }
 
 
@@ -73,6 +74,7 @@ def _validate(raw):
         "rows": state["rows"] is None or (type(state["rows"]) is int and state["rows"] > 0),
         "song_path": state["song_path"] is None or isinstance(state["song_path"], str),
         "settings": isinstance(state["settings"], dict),
+        "linked": isinstance(state["linked"], list) and all(type(i) is int and i >= 0 for i in state["linked"]),
         "progress": isinstance(progress, dict)
         and all(isinstance(entry, dict) and isinstance(entry.get("id"), str)
                 and type(entry.get("done")) is int and entry["done"] >= 0

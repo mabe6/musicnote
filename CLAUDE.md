@@ -18,7 +18,9 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
 - Kamera płasko nad siatką delayów; cała siatka i nuty widoczne bez ruszania kamery.
   Overlay: 2 zewnętrzne rogi (lewy górny, prawy dolny), Skew X/Y rozciąga kropki od środka. Punkty łapane F5.
 - Delaye i łańcuch stawia użytkownik ręcznie, rzędami od lewej do prawej, wszystkie połączone.
-- Liczy się tylko wysokość nuty (klucze 33–57); instrumenty i nuty spoza zakresu pomijamy.
+- Nuty spoza kluczy 33–57 pomijamy. Wbudowane instrumenty NBS gra blok nuty (liczy się wysokość). Własny instrument
+  NBS (poza "Tempo Changer") = przedmiot z gry o tej nazwie (studio tak zapisuje dźwięki z gry); dźwięk nie ma
+  wysokości, więc każdy rząd klawisza instrumentu to osobny przedmiot ("door wooden F#12"). Patrz sekcja "Studio".
 - Narzędzie 4:
   - klik w delay zaznacza go; zwykły klik w kolejny delay ŁĄCZY delaye ze sobą;
   - z wciśniętym Ctrl da się zaznaczać tylko bloki tego samego typu co pierwszy (delaye);
@@ -59,7 +61,8 @@ Odpowiadaj po polsku. Czasy w sekundach ("85 s"). Tryb: najmniejsza pełna zmian
   klik w nutę, czekanie. Jednostka postępu i logu = partia (nuta, pozycja).
 - Czekanie po kliku w nutę = baza + a × delaye_w_partii + b × połączenia_w_budowie.
 - Czasy delayów: zaokrąglać czas od początku piosenki (delay_i = zaokr(T_i) − zaokr(T_i−1)),
-  przerwy > 10 s dzielić na dodatkowy delay, ticki < 0,05 s: 0,05 i odjąć od następnych.
+  przerwy > 10 s dzielić na dodatkowy delay. Nuty bliżej niż 0,05 s: rozgałęzienia (sekcja "Studio"); stare
+  przesuwanie na 0,05 s i odrabianie na następnych usunięte 2026-12-18.
 - Powtórzenia: pole "Repeats" (domyślnie wyłączone), patrz sekcja niżej. Pomysł z łańcuchem-licznikiem odpadł:
   podprogram odpalany z łańcucha nie potrzebuje licznika ani pętli.
 
@@ -112,7 +115,9 @@ Delaye numerujemy od 1 do końca (tabela, "Make Song from delay", "Set Delays fr
 narzędzia 6 i kroki (batche) Make Song są tylko wewnętrzne, postęp i wznawianie liczy samo makro (id planu = od którego delaya).
 Make Song from delay N łączy nuty tylko z delayami od N (wcześniejsze muszą być zbudowane).
 Fix (Advanced): numer delaya, F6: delay → Unbind block, poprzedni → delay, delay → następny, delay → każda jego nuta.
-Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana. Delay 1: przycisk startu trzeba podłączyć ręcznie.
+Na niedokończonej budowie pyta, czy piosenka jest naprawdę zbudowana.
+Fix przyjmuje listę "1-100,102,103" (2026-12-19, też "2 and 15-24" skopiowane z logu): wszystkie naraz: Ctrl + delaye, jeden
+Unbind block, potem łącza i nuty partiami. Po pauzie (F6) lub F7 zaczyna całą listę od nowa (bezpieczne: najpierw odpina). Nie sprawdzone w grze. Delay 1: przycisk startu trzeba podłączyć ręcznie.
 Fix sprawdzony w grze na delayu 77 i na końcu rzędu 720 (patrz wyżej); delay 1 i ostatni delay łańcucha jeszcze nie.
 Punkty łapie F5 tylko dla 2 rogów i nut (GUI narzędzi liczone z okna). "Reset all notes" czyści same nuty;
 Reset Points usunięty. Czasy w GUI w ms (stary zapis w s przelicza się przy wczytaniu). Przyciski punktów zaznaczają
@@ -215,6 +220,57 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
 - Okno "Colours..." jest oknem podrzędnym głównego (transient) i otwiera się na nim: główne okno z "Always on top" zasłaniało
   zwykłe okno otwarte później (zgłoszenie użytkownika).
 
+- "Notes only" (2026-12-19, prośba użytkownika; teraz zawsze włączone, patrz niżej): piosenka planowana bez
+  dźwięków z gry i jetów (bez przycisków i delayów dla nich), log pisze, ile pominięto.
+- Rozmiar okna (2026-12-19, zgłoszenie użytkownika): po ręcznej zmianie rozmiaru Tk przestaje dopasowywać okno, więc robi to
+  window_follows (Advanced i przyciski przedmiotów): rośnie / maleje o tyle, ile zajmuje zmiana, i podjeżdża w górę, gdy dół
+  wychodzi poza ekran. Układ głównego okna to grid: miejsce bierze i oddaje tylko log.
+
+- Czekania w panelach narzędzi (2026-12-19, zgłoszenie użytkownika z gry: część delayów została z 1 s, czyli z wartością gry,
+  gdy czas się nie wpisze albo wpadnie litera). "Wait at each time field / Unbind step" (domyślnie 600 ms) działa
+  po przełączeniu narzędzia 6, przed polem czasu, po kliknięciu w pole, po Enterze oraz przed i po Unbind block; przed polem, po
+  Enterze i przy Unbind dochodzi "per delay in the batch" za każdy zaznaczony delay. "Wait for a tool to open" (2000)
+  także dla narzędzia 4. Wklejanie: Ctrl trzymany pełne klatki wokół V (wysłane naraz mogło wpisać samo "v"). Na
+  kilka godzin domyślne były 3000 / 1000; użytkownik po teście: "wcześniejsze ustawienia tool 6 były dobre", więc wróciły.
+  Pojedynczych pominiętych klików w delay czekanie nie naprawi.
+- Długie delaye przy Repeats (2026-12-19): użytkownik wziął 1,93 s za błąd narzędzia 6, a to przerwa linii głównej na czas
+  fragmentu z końca siatki (log Repeats teraz to mówi). Przejście zbudowanej piosenki na wersję bez Repeats: Clear Song,
+  wyłączyć Repeats, Make Song, Set Delays, na końcu Fix na delayach ze STAREJ listy łączy (Make Song prostej piosenki nie rusza
+  łączy delayów, a Fix przed nim zrobiłby nuty, które Make Song by rozłączył). Sprawdzone w symulacji, nie w grze.
+- Test w grze 2026-12-19 wieczorem ("brzmi ok"): "The Field Of Hopes and Dreams" zbudowana Z Repeats (1068 delayów). Ostatni bieg
+  w logu to Fix całej listy 7,24,48,69,357,854,1027-1068 z v9 (18:06), bez Clear Song i przebudowy. Ten sam Fix z v7 (17:38, bez
+  czekania przed Unbind block) zostawił piosenkę złą; różnica to pewnie to czekanie, ale nie zmierzone. Wniosek ze słuchu, nie z
+  odczytu: jeden Unbind dla wielu delayów i wiele delayów do jednego działają. Dalej NIE sprawdzone w grze: pierwszy
+  krok Make Song (te same kliki co Fix), nuty co 0,01 s, przedmioty z gry, jety.
+- Exe: dist/music_macro_v3.1.exe (v3.0 jest wydane na GitHubie 2026-12-12); starsze i testowe w dist/old, opis wydania dist/opis_v3.1.md.
+
+- "Chain" i "Repeats" (2026-12-20, v3.1): DWIE niezależne opcje. Chain = co robić z nutami bliżej niż 0,05 s: Normal (domyślny;
+  plan_chain(straight=True): co 0,05 s i odrabianie w następnych przerwach, bez jetów) albo 0.01 s notes (rozgałęzienia). Repeats =
+  osobne pole działające z oboma (użytkownik: "repeats ma być zawsze dostępny nie jako opcja do wyboru z trzech tylko checkbox dla
+  nich obu"; jeden wybór z trzech i osobne "Straight chain" odrzucone). Zapis: settings["chain"], settings["repeat"].
+- Zmiana opcji na zbudowanej piosence (2026-12-20): id planu Make Song zawiera też łącza (Cell.to), gdy łańcuch nie jest prosty
+  (przedtem Normal i 0.01 s miały w 24 ze 163 piosenek ten sam id, więc "done" i pominięte łączenie). saved["linked"] = delaye, którym
+  makro dało inne łącza niż prosta linia; następny Make Song odpina i łączy też je, więc po Clear Song zmiana opcji nie zostawia
+  starych łączy (nie trzeba Fixa ze starej listy; świat zbudowany przed tą wersją nie ma tej listy). Make Song pyta o czystą
+  siatkę, gdy ostatnio budowano coś innego. saved["linked"] trzyma oba końce takiego łącza: gdy nowa piosenka jest krótsza, delay,
+  który odpalało, stoi już za jej końcem. Sprawdzone testem udającym grę, nie w grze.
+- Przegląd planowania 2026-12-20 (163 piosenki i 3200 losowych, oba łańcuchy z Repeats): czasy, wartości i łącza bez błędów.
+  Ryzyko niezmierzone: delay powtórki bywa odpalany 0-0,04 s po chwili, gdy przestaje być zajęty (113 z 20065 ponownych
+  odpaleń, 50 piosenek, ostatnie nuty fragmentu). W "The Field Of Hopes and Dreams" jeden taki z zapasem 0,01 s. Gdyby ginęła
+  ostatnia nuta powtórki: w fold_repeats.usable wymagać zapasu DELAY_MIN_CS (zmieni numery delayów zbudowanych piosenek).
+- Symulacja budowy 2026-12-20 (E:\WORKSPACE\musicnote_build\simsongs.py, poza repo; `py -3.13 simsongs.py 8`, kilkanaście minut):
+  prawdziwe Make Song i Set Delays klikają w udawanej grze, potem to, co stoi, jest odgrywane i porównywane z plikiem piosenki, nie
+  z planem makra. 157 piosenek z Music (import studia: domyślny i z wszystkimi nutami), 4 kombinacje opcji, na czystej siatce i po
+  zmianie opcji: 2504 budowy, 0 błędów; celowo zepsute budowy zawsze wykryte. Ponowne odpalenia z zapasem 0-0,04 s nie giną
+  też przy narzucie 3 ms na delay. Nie obejmuje: lagu, zgubionych klików, prawdziwego działania gałęzi w grze.
+- Notes only jest od 2026-12-20 NA STAŁE włączone i wyszarzone (prośba użytkownika, "chwilowo": dźwięki z gry nie są jeszcze
+  wspierane), niezapisywane. Kod przedmiotów i jetów zostaje, testy włączają go przez notes_only_var.set(False).
+
+- "Move red dots with the mouse" (2026-12-15, prośba z komentarza): checkbox, nakładka przyjmuje wtedy mysz tylko na tym, co
+  narysowane (puste miejsca dalej do gry); przeciągnięcie przesuwa jeden delay (dot_moves: numer -> przesunięcie od siatki,
+  settings["moved_dots"]). Start biegu odznacza (inaczej kropki łapałyby kliki makra); ustawienie rogu lub zmiana
+  Columns / Rows kasuje przesunięcia. NIE sprawdzone z grą pod spodem.
+
 ## Powtórzenia ("Repeats", 2026-12-09)
 - Wybór użytkownika: "po przycisku", po doprecyzowaniu: AUTOMAT z łańcucha (bez ręcznego przycisku, bez pętli i licznika).
   Powtarzany fragment stoi w świecie raz (na końcu siatki, nie łączy się z niczym dalej) jako GWIAZDA (od 2026-12-11): każda
@@ -223,13 +279,14 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   nuty fragmentu mają tę samą wartość i startują razem, więc kończą się razem w KAŻDYM modelu narzutu gry (ok. 3 ms na delay),
   a każda nuta ma narzut jednego delaya: nic nie trzeba dodawać ani mierzyć. Czasy nut jak w prostym łańcuchu (cell_times,
   test_timing.FoldRepeatsTest). Opiera się na faktach: kilka wejść = LUB, delay → delay w dowolną stronę, jeden delay odpala wiele.
-- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 komórek, równe wartością i nutami, bez nakładania, longest first,
+- Kod: timing.find_repeats (odcinki ≥ REPEAT_MIN = 10 chwil z nutami, równe odstępami i nutami, bez nakładania, longest first,
   skrót kroczący), timing.fold_repeats, Cell.to (numery odpalanych delayów; None = następny w siatce, () = nic),
   timing.chain_edges (jedyne źródło połączeń delay → delay; używa go Fix), cell_times idzie po połączeniach.
   Powtórzenie od komórki 0 nie jest składane (nic nie odpaliłoby go z łańcucha). Warunki składania: fragment trwa najwyżej
-  DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu; dłuższe zostają zwykłymi komórkami) i kolejne zagranie zaczyna
+  DELAY_MAX_CS (10 s: nuty mają czas od startu w jednym delayu) i kolejne zagranie zaczyna
   się najwcześniej po 2 x czas fragmentu od poprzedniego (ZAŁOŻENIE: delay jest zajęty przez swoją wartość po odpaleniu, więc
-  wcześniejsze zagranie zgubiłoby nuty; bliższe zagranie zostaje zwykłymi komórkami; nie sprawdzone w grze).
+  wcześniejsze zagranie zgubiłoby nuty; nie sprawdzone w grze). Od 2026-12-19 powtórka, która tego nie spełnia (dłuższa niż
+  10 s albo pętla grana bez przerwy), składa się z krótszych fragmentów; wcześniej odpadała cała.
 - GUI: pole "Repeats" w rzędzie opcji, zapisywane; zmiana planuje wczytaną piosenkę od nowa (nie w trakcie biegu).
   Po wczytaniu raport wypisuje "delay N -> a and b" dla każdej komórki, której łącza różnią się od prostej linii
   (tabela też). Użytkownik stawia łańcuch jak zawsze po kolei, a potem uruchamia Fix na wypisanych delayach (Fix łączy
@@ -269,6 +326,51 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   Makro tego nie wykrywa; znalezione odczytem pola "Delay time" każdego delaya (tylko w moim teście).
 - NIE zmierzone: czasy nut w grze w układzie gwiazdy (tylko ocena na słuch); tryb legacy delaya 1 (panel pokazuje Legacy zaznaczone na delayach 1, 2 i 152). Zmiana pola Cell zmienia id planu, więc zapisany postęp sprzed tej wersji przepada
   (numer "from delay" wpisać ręcznie).
+
+## Studio: rozgałęzienia, przedmioty z gry, jety (2026-12-18)
+- Prośba użytkownika: "chcę by to wszystko było kompatybilne z naszym musicnote na github; jeśli nasze makro tego nie wspiera,
+  jak np. 0.01 sek, to trzeba go naprawić". Makro buduje dokładnie to, co planuje studio (E:\WORKSPACE\babft_note_studio,
+  song.plan): sprawdzone na Megalovanii zapisanej przez studio z 60 drzwiami, 20 dźwiękami 0,01 s po nucie i 8 jetami:
+  958 delayów w obu, 3615 nut w tych samych setnych, te same wartości i tryby; z Repeats 862 delaye, każde zagranie każdej
+  nuty jak w planie studia (skrypt verify.py był w scratchpadzie).
+- Rozgałęzienia (timing.plan_chain): każdy delay odpala ostatni delay, który kończy się co najmniej 0,05 s przed nim. Nuty
+  dalej od siebie = zwykły prosty łańcuch; bliżej = kilka delayów na jednym wcześniejszym (wartości różne o 0,01 s dają
+  0,01 s). Pierwsza para za blisko (albo dwa ticki w tej samej setnej) = pusty delay 0,05 s na start, piosenka zaczyna się
+  o kilka setnych później po przycisku (jak studio). Głębokość (liczba delayów na drodze) rośnie z czasem, a nuty odpalone
+  razem mają ją równą, więc narzut gry (ok. 3 ms na delay) nie zmienia kolejności i nie rozsuwa 0,01 s
+  (test_timing.BranchTest). Gałęzie z jednego delaya zakładają, że kilka wyjść delaya działa naraz: NIE sprawdzone w grze.
+- Kolejność siatki (timing._grid_order): delaye, które odpalają się po kolei, stoją razem (dziecko z mniejszym poddrzewem
+  najpierw, więc siatka jest prawie w kolejności czasu). Łącze inne niż prosta linia ma tylko delay, który odpala więcej
+  niż jeden albo kończy ciąg: Megalovania 4 delaye do Fix (w kolejności czasu jak w tabeli studia byłoby 28, bo rozgałęzienie
+  daje dwa przeplecione ciągi). Numery delayów makra mogą się więc różnić od tabeli delayów studia.
+- Łącza spoza prostej linii robi Make Song (2026-12-19, timing.odd_delays, timing.link_groups, _run_steps): PIERWSZY krok, zanim połączy nuty.
+  Odpina (Unbind block) delaye, które odpala coś innego niż poprzedni w siatce, i robi każde łącze planu, które ich dotyczy;
+  użytkownik układa łańcuch jak zawsze, po kolei. Powód: test w grze 2026-12-19 (1068 delayów, Repeats): użytkownik nie
+  uruchomił Fixa z listy w logu, więc fragmenty nie grały, a główna linia czekała 1,45-2,29 s w ciszy ("okropne przerwy").
+  Ręczny krok po budowie to zły pomysł. Od użytkownika (2026-12-19): w grze można zaznaczyć wiele delayów i odpiąć je jednym
+  Unbind block oraz połączyć wiele z jednym jednym klikiem; tak robią to Make Song i Fix (ta piosenka: 27 s i 81 s). Sprawdzone testem udającym grę (test_macro.play_in_game), w grze jeszcze nie.
+- (Przed 2026-12-19) raport: "The chain is not one straight line ...: after Make Song, run Fix on each" + linie "delay N -> a-b" /
+  "delay N -> nothing" (jak przy Repeats, teraz zawsze, gdy jakieś Cell.to nie jest None); koniec Make Song przypomina
+  "Now run Fix on delay ...". Fix PO Make Song (Fix łączy też nuty, a Make Song klikający połączoną parę ją rozłącza).
+- Repeats z nutami co 0,01 s (2026-12-19, prośba użytkownika): fold_repeats szuka powtórek w kolejności czasu (nie siatki), wyjmuje
+  fragmenty jako gwiazdy i resztę łączy tym samym kodem co plan_chain (timing._connect). Gdy fragment zaczyna się < 0,05 s po
+  poprzedniej nucie, odpala go dodatkowy pusty delay 0,05 s przed nim. Nie składa chwil, w których startuje jet.
+  Sprawdzone (tylko plan, nie w grze) na 162 piosenkach (Music/*.mid przez studio + Songs/*.nbs): każde zagranie każdej nuty w tej
+  samej setnej co bez Repeats, żaden delay nie jest odpalany, gdy jest zajęty; delaye razem 139401 bez Repeats, 131532 stare
+  Repeats, 121805 nowe; 82 piosenki mają mniej niż przy starych, żadna więcej. Plan piosenki zbudowanej w grze ze starymi
+  Repeats może być inny (numery delayów i postęp się nie zgodzą).
+- Delaye fragmentów stoją na końcu siatki i niczego nie odpalają: czy są połączone w łańcuch, czy nie, Make Song to poprawi.
+- Przedmioty z gry: notes_by_tick trzyma dla nich nazwę ("door wooden F#12"), dla bloku nuty klucz (int); note_name
+  przepuszcza nazwę. required_counts = 25 nut, potem przedmioty piosenki (alfabetycznie); przyciski punktów przedmiotów
+  (show_item_buttons, ramka pod nutami) tworzy wczytanie piosenki; F5 łapie je po nutach; punkty zapisują się jak nuty
+  (stan przyjmuje każdą nazwę). Make Song / Clear Song / Fix łączą je jak nuty. Założenie: narzędzie 4 łączy delay z
+  przedmiotem tak samo jak z nutą (Ctrl + delaye, potem klik w przedmiot): NIE sprawdzone w grze.
+- Jet ("random jetsound", timing.HELD): gra, dopóki jego delay jest włączony; długość w fine pitch nuty (0,05–10 s, inaczej
+  1 s, jak studio). Własny delay o wartości = długość, odpalany przez delay łańcucha w chwili czas − długość (pusty, gdy
+  tam nie ma nuty); w notes_by_tick pod kluczem (tick, n), timing.held_cells. Raport: "set these to the normal mode (not
+  Legacy): delay ..."; tabela "(normal mode, not Legacy)". Przełączanie trybu robi użytkownik ręcznie: makro nie klika pola
+  Legacy, dopóki nie zmierzymy, gdzie jest (zapytać użytkownika). NIE sprawdzone w grze: jet w trybie normalnym.
+- Ryzyko: plik NBS z innym własnym instrumentem (nie z gry) też da przedmiot z punktem do złapania.
 
 ## Plan (każdy krok: test → poprawka)
 0. Klon mabe6/musicnote do E:\WORKSPACE\musicnote, music___.py → musicnote.py na gałęzi, commit bez zmian.

@@ -57,12 +57,24 @@ class Now:
 class FakeCanvas:
     def __init__(self):
         self.items = []
+        self.fills = {}  # tag -> colour of the dot drawn with it
+        self.radii = {}  # tag -> its radius
 
     def delete(self, *_):
         self.items = []
+        self.fills = {}
+
+    def itemconfig(self, tag, fill):
+        self.fills[tag] = fill
+
+    def coords(self, *_):
+        pass
 
     def create_oval(self, x1, y1, x2, y2, **options):
         self.items.append(("oval", (x1 + x2) / 2, (y1 + y2) / 2))
+        if "tags" in options:
+            self.fills[options["tags"]] = options["fill"]
+            self.radii[options["tags"]] = (x2 - x1) / 2
 
     def create_text(self, x, y, **options):
         self.items.append(("text", options["text"]))
@@ -79,8 +91,9 @@ class FakeOverlay:
         self.visible = False
         self.place = None
 
-    def show(self, x, y, width, height):
+    def show(self, x, y, width, height, clickable=False):
         self.visible, self.place = True, (x, y, width, height)
+        self.clickable = clickable
 
     def hide(self):
         self.visible = False
@@ -117,7 +130,11 @@ class MacroTest(unittest.TestCase):
         musicnote.dirty_ack = None
         musicnote.colour_choice.clear()
         musicnote.open_tool_var.set(False)
+        musicnote.chain_var.set("normal")
         musicnote.repeat_var.set(False)
+        musicnote.notes_only_var.set(True)
+        musicnote.edit_dots_var.set(False)
+        musicnote.dot_size_var.set(2)
         musicnote.skew_x_var.set(0.0)
         musicnote.skew_y_var.set(0.0)
         musicnote.cols_var.set("3")
@@ -250,6 +267,61 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(self.inputs()[:6], [("key", "6"), ("key", "6"), ("click", CELLS[0]),
                                              ("down", "shift"), ("click", CELLS[1]), ("up", "shift")])
         self.assertEqual(self.inputs()[-1], ("key", "6"))
+
+    def record_long_waits(self):
+        """Waits of 1 s and more show up between the clicks and keys."""
+        musicnote.guard.wait = lambda s: events.append(("wait", round(s, 3))) if s >= 1.0 else None
+
+    def test_the_delay_tool_waits_at_every_step_of_the_time_field_and_holds_ctrl_for_the_paste(self):
+        self.settings.update(value_wait_s=1.0, per_delay_ms=100.0)
+        self.record_long_waits()
+        musicnote.apply_delay_tool(self.settings)
+        self.assertEqual(self.inputs()[:17], [
+            ("key", "6"), ("key", "6"), ("wait", 1.0),                 # the tool is in hand again
+            ("click", CELLS[0]), ("down", "shift"), ("click", CELLS[1]), ("up", "shift"),
+            ("wait", 1.2), ("click", FIELD), ("wait", 1.0),            # 2 delays selected: 100 ms more for each
+            ("down", "ctrl"), ("key", "v"), ("up", "ctrl"), ("key", "enter"), ("wait", 1.2),
+            ("key", "6"), ("key", "6")])
+
+    def test_ctrl_is_down_for_whole_frames_before_v_or_the_game_types_the_letter(self):
+        times = {}
+        for name in ("press", "release", "press_and_release"):
+            original = getattr(fake_keyboard, name)
+            self.addCleanup(setattr, fake_keyboard, name, original)
+            setattr(fake_keyboard, name, lambda key, name=name, original=original:
+                    (times.setdefault((name, key), self.clock.now), original(key)))
+        musicnote.apply_delay_tool(self.settings)
+        self.assertGreaterEqual(times["press_and_release", "v"] - times["press", "ctrl"], 2 * FRAME - 1e-9)
+        self.assertGreaterEqual(times["release", "ctrl"] - times["press_and_release", "v"], 2 * FRAME - 1e-9)
+
+    def test_unbind_is_clicked_only_after_the_same_wait(self):
+        self.settings.update(value_wait_s=1.0, per_delay_ms=100.0)
+        self.record_long_waits()
+        musicnote.fix_delay_thread(self.settings, [1, 2, 3])
+        c0, c1, c2 = CELLS
+        self.assertEqual(self.inputs()[:8], [("click", c0), ("down", "ctrl"), ("click", c1), ("click", c2), ("up", "ctrl"),
+                                             ("wait", 1.3), ("click", UNBIND), ("wait", 1.3)])
+        events.clear()
+        self.settings.update(per_delay_ms=0.0)
+        musicnote.clear_song_thread(self.settings)
+        self.assertEqual(self.inputs()[:3], [("click", (10, 500)), ("wait", 1.0), ("click", UNBIND)])
+
+    def test_tool_4_gets_the_time_to_open_too(self):
+        self.settings.update(open_tool=True, tool6_open_s=3.0)
+        self.record_long_waits()
+        for job in (musicnote.play_song_thread, musicnote.clear_song_thread,
+                    lambda settings: musicnote.fix_delay_thread(settings, [2])):
+            events.clear()
+            job(self.settings)
+            self.assertEqual(self.inputs()[:2], [("key", "4"), ("wait", 3.0)])
+
+    def test_the_tool_waits_are_the_ones_that_worked_in_game_also_after_the_version_that_raised_them(self):
+        state = checkpoint.default_state()
+        state["settings"].update(tool6_open_ms=2000, value_wait_ms=600, tool_open_ms=3000, field_wait_ms=1000)
+        checkpoint.save_state(musicnote.STATE_PATH, state)
+        musicnote.restore_state()
+        self.assertEqual((musicnote.delay_tool_wait_var.get(), musicnote.value_field_wait_var.get()), (2000, 600))
+        self.assertEqual((musicnote.DEFAULT_TOOL_WAIT_MS, musicnote.DEFAULT_FIELD_WAIT_MS), (2000, 600))
 
     def test_delay_tool_with_open_tool_equips_waits_and_puts_it_away(self):
         self.settings["open_tool"] = True
@@ -524,6 +596,63 @@ class MacroTest(unittest.TestCase):
         self.assertNotIn("F#0", state["notes"])
         self.assertEqual(str(musicnote.clear_buttons["F#0"].cget("state")), "disabled")
 
+    # ---- moving a single red dot by hand ----
+    def drag(self, start, end):
+        musicnote._dot_press(types.SimpleNamespace(x_root=start[0], y_root=start[1]))
+        musicnote._dot_release(types.SimpleNamespace(x_root=end[0], y_root=end[1]))
+
+    def test_a_dragged_dot_moves_only_that_delay_and_stays_after_a_restart(self):
+        self.drag((251, 151), (262, 140))
+        moved = [CELLS[0], (262, 140), CELLS[2]]
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], moved)
+        musicnote.clear_points()
+        musicnote.restore_state()
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], moved)
+
+    def test_the_grabbed_dot_is_green_until_it_is_put_down(self):
+        musicnote.edit_dots_btn.invoke()
+        fills = lambda: musicnote.points_overlay.canvas.fills
+        musicnote._dot_press(types.SimpleNamespace(x_root=250, y_root=150))
+        self.assertEqual((fills()["dot0"], fills()["dot1"]), ("red", "lime"))
+        musicnote._dot_release(types.SimpleNamespace(x_root=262, y_root=140))
+        self.assertEqual(fills()["dot1"], "red")
+
+    def test_the_dot_size_is_the_players_also_while_moving_them(self):
+        musicnote.edit_dots_btn.invoke()
+        self.assertEqual(musicnote.points_overlay.canvas.radii["dot0"], 2)
+        musicnote.dot_size_var.set(4)
+        self.assertEqual(musicnote.points_overlay.canvas.radii["dot0"], 4)
+        musicnote.save_all()
+        self.assertEqual(checkpoint.load_state(musicnote.STATE_PATH)[0]["settings"]["dot_size"], 4)
+
+    def test_dragging_away_from_every_dot_changes_nothing(self):
+        self.drag((200, 180), (10, 10))
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_new_corners_or_grid_size_forget_the_moved_dots(self):
+        for change in (lambda: (musicnote.set_target(("corner", "top_left")),
+                                musicnote.capture_point((100, 100), (1, "Notepad"))),
+                       lambda: musicnote.cols_var.set("3")):
+            self.drag((250, 150), (262, 140))
+            change()
+            self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_damaged_moved_dots_do_not_cost_the_saved_points(self):
+        musicnote.save_all()
+        state, _ = checkpoint.load_state(musicnote.STATE_PATH)
+        state["settings"]["moved_dots"] = {"1": "nonsense"}
+        checkpoint.save_state(musicnote.STATE_PATH, state)
+        musicnote.restore_state()
+        self.assertEqual([tuple(map(round, p)) for p in musicnote.tick_positions], CELLS)
+
+    def test_the_checkbox_shows_clickable_dots_and_a_run_makes_them_click_through_again(self):
+        musicnote.edit_dots_btn.invoke()
+        overlay = musicnote.points_overlay
+        self.assertTrue(overlay.visible and overlay.clickable)
+        self.press_f6()
+        self.assertFalse(musicnote.edit_dots_var.get())
+        self.assertFalse(overlay.clickable)
+
     # ---- what the player sees ----
     def test_f8_shows_cells_and_named_note_points(self):
         musicnote.note_positions["F#0"] = [(10, 500), (30, 500)]
@@ -777,7 +906,63 @@ class MacroTest(unittest.TestCase):
         self.assertEqual([w.winfo_manager() for w in advanced], [""] * 3)
         musicnote.advanced_var.set(True)
         musicnote.show_advanced()
-        self.assertEqual(sorted(w.winfo_manager() for w in advanced), ["grid", "grid", "pack"])
+        self.assertEqual([w.winfo_manager() for w in advanced], ["grid"] * 3)
+
+    def window_size(self):
+        musicnote.root.update()
+        return musicnote.root.winfo_width(), musicnote.root.winfo_height()
+
+    def show_window(self):
+        """A hidden window has no size of its own: show it unseen, without taking the focus (deiconify would)."""
+        self.addCleanup(musicnote.root.withdraw)
+        self.addCleanup(musicnote.root.attributes, "-alpha", 1.0)
+        musicnote.root.attributes("-alpha", 0.0)
+        musicnote.root.state("normal")
+
+    def resize_by_hand(self, width, height):
+        self.addCleanup(musicnote.root.geometry, "")
+        musicnote.root.geometry(f"{width}x{height}+0+0")
+        self.assertEqual(self.window_size(), (width, height))
+
+    def set_advanced(self, shown):
+        musicnote.advanced_var.set(shown)
+        musicnote.show_advanced()
+
+    def test_a_window_the_player_resized_still_grows_for_the_advanced_box_and_shrinks_back(self):
+        self.addCleanup(self.set_advanced, False)
+        self.set_advanced(False)
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width + 50, height + 30)
+        self.set_advanced(True)
+        grown = self.window_size()
+        self.assertEqual(grown, (width + 50, height + 30 + musicnote.advanced_frame.winfo_reqheight() + 6))
+        self.set_advanced(False)
+        self.assertEqual(self.window_size(), (width + 50, height + 30))
+
+    def test_a_window_the_player_resized_grows_for_the_songs_game_items(self):
+        self.set_advanced(False)
+        musicnote.compute_required_counts()   # the plain song of setUp: no items left from another test
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width + 50, height)
+        self.studio_song()
+        self.assertGreater(self.window_size()[1], height)
+        self.assertGreaterEqual(musicnote.root.winfo_height(), musicnote.root.winfo_reqheight())
+        musicnote.notes_only_var.set(True)
+        musicnote.load_song(musicnote.saved["song_path"])   # no items: their place in the window goes too
+        self.assertEqual(self.window_size(), (width + 50, height))
+
+    def test_in_a_window_too_low_for_everything_only_the_log_gets_smaller(self):
+        self.addCleanup(self.set_advanced, False)
+        self.set_advanced(True)
+        self.show_window()
+        musicnote.root.geometry("")
+        width, height = self.window_size()
+        self.resize_by_hand(width, height - 80)
+        self.assertEqual(musicnote.advanced_frame.winfo_height(), musicnote.advanced_frame.winfo_reqheight())
 
     def test_paint_delays_with_open_tool_equips_tool_3_and_puts_it_away(self):
         self.settings["open_tool"] = True
@@ -840,6 +1025,64 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(self.clicks(), [c0, UNBIND, c0, c1, c0, (10, 500), c0, (20, 500)])
         self.assertIn("start button", self.output())
 
+    def test_fix_takes_a_list_of_delays_and_ranges_and_selects_them_all_at_once(self):
+        self.fix("2-3, 1")
+        c0, c1, c2 = CELLS
+        self.assertEqual(self.clicks(), [c0, c1, c2, UNBIND, c0, c1, c1, c2, c0, c1, c2, (10, 500), c0, (20, 500)])
+        self.assertEqual(self.play_in_game([(0, 1), (1, 2)]), ({(0, 1), (1, 2)}, self.planned_notes()))
+        self.assertIn("Delay 1-3 fixed", self.output())
+        self.assertIn("start button", self.output())
+        self.assertEqual(musicnote.job_var.get(), "")
+
+    def test_fix_reads_the_list_as_players_type_it_and_as_the_log_writes_it(self):
+        for text, numbers in (("2", [2]), ("1-3", [1, 2, 3]), ("3,1", [3, 1]), (" 1 - 2 , 3, ", [1, 2, 3]),
+                              ("1 and 2-3", [1, 2, 3]), ("2,1-3,2", [2, 1, 3])):
+            self.assertEqual(musicnote._delay_numbers(text), numbers, text)
+
+    def test_fix_refuses_a_list_with_a_mistake_or_a_delay_the_song_does_not_have(self):
+        for text in ("", "x", "0", "4", "1-4", "3-1", "1-", "-2", "1,x", "1-999999999999", "1.5"):
+            musicnote.job_var.set("")
+            musicnote.fix_delay_var.set(text)
+            musicnote.fix_btn.invoke()
+            self.assertEqual(musicnote.job_var.get(), "", text)
+            self.assertIn("from 1 to 3", self.output(), text)
+            musicnote.output_text.delete("1.0", "end")
+
+    def test_fix_of_a_list_paused_or_cut_off_starts_the_whole_list_over(self):
+        for stop, said in ((lambda: musicnote.toggle_run(self.window), "Paused"), (musicnote.stop_event.set, "press 4 twice")):
+            musicnote._send_input_mouse = self.mouse
+            musicnote.saved["progress"].clear()
+            musicnote.job_var.set("build")
+            self.press_f6()
+            events.clear()
+            musicnote.output_text.delete("1.0", "end")
+            musicnote.fix_delay_var.set("1-3")
+            musicnote.fix_btn.invoke()
+            self.stop_after_clicks(5, stop)   # all 3 are unbound, the first link is half done
+            self.press_f6()
+            self.assertIn(said, self.output())
+            self.assertEqual((musicnote.fix_delay_var.get(), musicnote.job_var.get()), ("1-3", "fix"))
+            links, _ = self.play_in_game([(0, 1), (1, 2)], cleared=True)
+            musicnote._send_input_mouse = self.mouse
+            events.clear()
+            self.press_f6()
+            self.assertEqual(self.play_in_game(links), ({(0, 1), (1, 2)}, self.planned_notes()))
+
+    def test_f8_on_a_grid_too_small_for_the_song_shows_its_dots_and_says_what_is_missing(self):
+        musicnote.cols_var.set("2")
+        musicnote.rows_var.set("1")   # the song has 3 delays
+        musicnote.toggle_overlay()
+        dots = [tag for tag in musicnote.points_overlay.canvas.fills if tag.startswith("dot")]
+        self.assertEqual(dots, ["dot0", "dot1"])
+        self.assertIsNone(musicnote.tick_positions)   # still nothing to build on
+        self.assertTrue(musicnote.status_overlay.visible)
+        for said in (" ".join(musicnote.status_overlay.texts()), self.output()):
+            self.assertIn("2 x 1 = 2 places, the song needs 3 delays (2 rows of 2)", said)
+
+    def test_f8_on_a_grid_that_fits_says_nothing(self):
+        musicnote.toggle_overlay()
+        self.assertFalse(musicnote.status_overlay.visible)
+
     # ---- Clear Song: Unbind block on every note ----
     def test_clear_song_clicks_every_used_note_then_unbind_block(self):
         musicnote.clear_btn.invoke()
@@ -851,7 +1094,7 @@ class MacroTest(unittest.TestCase):
         self.assertIn("Song cleared", self.output())
 
     def test_clear_song_waits_like_make_song_for_the_connections_it_removes(self):
-        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0)
+        self.settings.update(base_s=1.0, per_delay_ms=100.0, per_100_conn_ms=1000.0, value_wait_s=0.0)
         waits = []
         musicnote.guard.wait = lambda s: waits.append(s) if s >= 1.0 else None
         musicnote.clear_song_thread(self.settings)
@@ -933,11 +1176,84 @@ class MacroTest(unittest.TestCase):
         self.load_repeating(False)
         musicnote.is_running = True
         musicnote.repeat_btn.invoke()
-        self.assertEqual((musicnote.repeat_var.get(), len(musicnote.chain)), (False, 32))
+        musicnote.chain_btns["exact"].invoke()
+        self.assertEqual((musicnote.chain_var.get(), musicnote.repeat_var.get(), len(musicnote.chain)), ("normal", False, 32))
         self.assertIn("Can't", self.output())
 
-    def test_repeats_are_saved_with_the_other_settings(self):
-        self.assertIn("repeat", musicnote._saved_vars())
+    def play_in_game(self, links, cleared=False):
+        """What the recorded clicks do to a grid with these delay -> delay links, as the game does it: click a delay, then
+        another block = connect them, or DISCONNECT them if they were; Ctrl adds delays; Unbind block empties the selected
+        delays. cleared: the player clears a selection left at the end (4 twice)."""
+        links, notes, selected, ctrl = set(links), set(), [], False
+        cells = {tuple(round(v) for v in p): i for i, p in enumerate(musicnote.tick_positions)}
+        blocks = {p: (name, i) for name, points in musicnote.note_positions.items() for i, p in enumerate(points)}
+        for kind, what in self.inputs():
+            if kind != "click":
+                ctrl = {"down": True, "up": False}.get(kind, ctrl)
+            elif what == UNBIND:
+                links = {pair for pair in links if not set(pair) & set(selected)}
+                notes = {pair for pair in notes if pair[0] not in selected}
+                selected = []
+            elif what in cells and (ctrl or not selected):
+                selected.append(cells[what])
+            else:
+                target = links if what in cells else notes
+                for cell in selected:
+                    target ^= {(cell, cells.get(what, blocks.get(what)))}
+                selected = []
+        self.assertTrue(cleared or not selected)
+        return links, notes
+
+    def planned_notes(self):
+        return {(cell, (b.note, b.slot)) for b in timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
+                for cell in b.cells}
+
+    def check_make_song(self):
+        """The player chained all delays left to right (or left the repeated part loose): Make Song does the rest."""
+        musicnote.update_mapping()
+        count = len(musicnote.chain)
+        for laid in ([(i, i + 1) for i in range(count - 1)], []):
+            laid = laid or [(a, b) for a, b in timing.chain_edges(musicnote.chain) if b == a + 1]
+            musicnote.saved["progress"].clear()
+            events.clear()
+            musicnote.play_song_thread(self.settings)
+            links, notes = self.play_in_game(laid)
+            self.assertEqual(links, set(timing.chain_edges(musicnote.chain)))
+            self.assertEqual(notes, self.planned_notes())
+
+    def test_make_song_links_the_repeats_itself_on_a_chain_laid_left_to_right(self):
+        self.load_repeating(True)
+        self.assertIn("Make Song links them for you", self.output())
+        self.assertIn("pause while the repeated part plays", self.output())
+        self.check_make_song()
+        self.assertNotIn("run Fix", self.output())
+        self.assertEqual(self.clicks().count(UNBIND), 1)   # all of them at once
+
+    def test_make_song_links_notes_001_s_apart_itself(self):
+        self.studio_song()
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.check_make_song()
+
+    def test_make_song_on_a_straight_song_starts_with_the_notes(self):
+        self.press_f6()
+        self.assertNotIn(UNBIND, self.clicks())
+
+    def test_make_song_stopped_while_linking_starts_the_links_over(self):
+        self.load_repeating(True)
+        musicnote.update_mapping()
+        chained = [(i, i + 1) for i in range(len(musicnote.chain) - 1)]
+        self.stop_after_clicks(16, musicnote.stop_event.set)   # two delays selected, not linked yet
+        musicnote.job_var.set("build")
+        self.press_f6()
+        self.assertIn("press 4 twice", self.output())
+        links, _ = self.play_in_game(chained, cleared=True)
+        musicnote._send_input_mouse = self.mouse
+        events.clear()
+        musicnote.job_var.set("build")
+        self.press_f6()
+        links, notes = self.play_in_game(links)
+        self.assertEqual((links, notes), (set(timing.chain_edges(musicnote.chain)), self.planned_notes()))
 
     def test_fix_of_a_delay_that_starts_the_phrase_connects_every_link_the_plan_has(self):
         self.load_repeating(True)
@@ -945,12 +1261,261 @@ class MacroTest(unittest.TestCase):
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
         self.assertEqual(self.clicks(), [cells[11], UNBIND, cells[10], cells[11], cells[11], cells[12]]
                          + [cells[j] for k in range(14, 24) for j in (11, k)] + [cells[11], (20, 500)])
+        world = [pair for pair in timing.chain_edges(musicnote.chain)]
+        self.assertEqual(self.play_in_game(world)[0], set(world))
 
     def test_fix_of_the_end_of_the_main_line_connects_nothing_after_it(self):
         self.load_repeating(True)
         self.fix(14)
         cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
         self.assertEqual(self.clicks(), [cells[13], UNBIND, cells[12], cells[13], cells[13], (10, 500)])
+
+    # ---- songs saved by the BABFT Note Studio: branches, game sounds, a jet ----
+    def studio_song(self):
+        """100 t/s (tick t plays at (t + 1) / 100 s): notes at 0.50, 0.55 and 0.56 s (the last two 0.01 s apart), a
+        wooden door on two key rows at 1.00 s and a jet that sounds for 1 s from 3.00 s (its length in the fine pitch)."""
+        song = pynbs.new_file(tempo=100.0)
+        song.instruments = [pynbs.Instrument(16, "door wooden", ""), pynbs.Instrument(17, "random jetsound", "")]
+        song.notes = [pynbs.Note(49, 0, 0, 45), pynbs.Note(54, 0, 0, 46), pynbs.Note(55, 0, 0, 47),
+                      pynbs.Note(99, 0, 16, 45), pynbs.Note(99, 1, 16, 46), pynbs.Note(299, 0, 17, 45, pitch=100)]
+        path = os.path.join(tempfile.mkdtemp(), "studio.nbs")
+        song.save(path)
+        musicnote.chain_var.set("exact")
+        musicnote.notes_only_var.set(False)   # game sounds are switched off for the player, the code for them stays
+        musicnote.load_song(path)
+        musicnote.update_mapping()
+
+    def test_a_studio_song_plays_every_note_at_its_time_and_the_log_says_what_to_link_and_switch(self):
+        self.studio_song()
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.56, 1.0, 2.0, 3.0])
+        text = self.output()
+        for line in ("delay 1 -> 2-3", "delay 2 -> nothing", "normal mode (not Legacy): delay 6",
+                     "Game items (3): door wooden F#12, door wooden G13, random jetsound F#12"):
+            self.assertIn(line, text)
+
+    def test_game_items_get_points_like_the_notes_and_make_song_connects_them(self):
+        self.studio_song()
+        items = ["door wooden F#12", "door wooden G13", "random jetsound F#12"]
+        self.assertEqual([musicnote.required_counts[name] for name in items], [1, 1, 1])
+        self.assertEqual([musicnote.note_buttons[name].cget("text") for name in items],
+                         [f"{name}: 0/1" for name in items])
+        musicnote.clear_points()
+        points = [(100, 100), (400, 200), (10, 500), (20, 500), (30, 500), (40, 500), (50, 500), (60, 500)]
+        for position in points:
+            musicnote.capture_point(position, ROBLOX)
+        self.assertIsNone(musicnote.next_missing())
+        self.assertEqual([musicnote.note_positions[name] for name in items], [[(40, 500)], [(50, 500)], [(60, 500)]])
+        musicnote.play_song_thread(self.settings)
+        cells = [tuple(round(v) for v in point) for point in musicnote.tick_positions]
+        clicks = self.clicks()
+        for cell, item in ((3, (40, 500)), (3, (50, 500)), (5, (60, 500))):
+            self.assertEqual(clicks[clicks.index(item) - 1], cells[cell])
+
+    def test_game_sounds_are_always_left_out_for_now(self):
+        self.studio_song()
+        path = musicnote.saved["song_path"]
+        state = checkpoint.default_state()
+        state.update(song_path=path)
+        state["settings"].update(notes_only=False, chain="exact")   # saved by a test version
+        checkpoint.save_state(musicnote.STATE_PATH, state)
+        musicnote.notes_only_var.set(True)   # as at every start
+        musicnote.restore_state()
+        musicnote.notes_only_btn.invoke()
+        self.assertTrue(musicnote.notes_only_var.get())
+        self.assertEqual(str(musicnote.notes_only_btn.cget("state")), "disabled")
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.56])   # no door, no jet, no delays for them
+        self.assertEqual([n for n in musicnote.note_buttons if n not in musicnote.NOTE_NAMES], [])
+        self.assertIn("Notes only: 3 game sound(s) left out", self.output())
+        for not_said in ("Game items", "normal mode"):
+            self.assertNotIn(not_said, self.output())
+
+    def test_the_normal_chain_is_one_line_left_to_right_whatever_the_song_has(self):
+        self.studio_song()   # notes 0.01 s apart and a jet: both branch
+        musicnote.chain_btns["normal"].invoke()
+        self.assertEqual(timing.cell_times(musicnote.chain), [0.5, 0.55, 0.6, 1.0])
+        self.assertEqual({c.to for c in musicnote.chain}, {None})
+        for said in ("Chain: Normal, one line left to right", "1 note(s) play up to 0.04 s late", 'pick "0.01 s notes"',
+                     "1 jet(s) left out"):
+            self.assertIn(said, self.output())
+        for not_said in ("Make Song links them", "normal mode", "empty"):
+            self.assertNotIn(not_said, self.output())
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.check_make_song()
+        self.assertNotIn(UNBIND, self.clicks())
+        musicnote.chain_btns["exact"].invoke()
+        self.assertEqual(len(musicnote.chain), 6)
+        self.assertIn("Chain: 0.01 s notes, every note at its exact time", self.output())
+        for not_said in ("late", "Normal"):
+            self.assertNotIn(not_said, self.output())
+
+    def test_the_log_says_which_chain_is_picked_and_when_it_is_the_same_as_normal(self):
+        self.load_repeating(False)
+        normal = musicnote.chain
+        self.assertIn("Chain: Normal, one line left to right, every note on time", self.output())
+        musicnote.chain_btns["exact"].invoke()
+        self.assertEqual(musicnote.chain, normal)
+        self.assertIn("Chain: 0.01 s notes, but this song has none: the same as Normal", self.output())
+        musicnote.load_song(self.save_notes((49, 45), (99, 46)))
+        musicnote.repeat_btn.invoke()
+        self.assertIn("Repeats: nothing repeats enough in this song to save delays", self.output())
+        musicnote.load_song(self.repeating_song())
+        self.assertIn("Repeats: 8 delays saved (32 -> 24)", self.output())
+
+    def test_repeats_is_a_tick_of_its_own_for_both_chains(self):
+        phrase = [(0, 40), (1, 41), (13, 42), (25, 43), (37, 44), (49, 45), (61, 46), (73, 47), (85, 48), (97, 49), (109, 50), (121, 51)]
+        path = self.save_notes(*[(start + at, key) for start in (30, 1030, 2030) for at, key in phrase], (3030, 40))
+        musicnote.load_song(path)
+        for mode, second in (("normal", 0.05), ("exact", 0.01)):
+            musicnote.repeat_var.set(False)
+            musicnote.chain_btns[mode].invoke()
+            times, plain = self.heard(), len(musicnote.chain)
+            self.assertAlmostEqual(times[1][0] - times[0][0], second)
+            musicnote.repeat_btn.invoke()
+            self.assertEqual(musicnote.chain_var.get(), mode)
+            self.assertLess(len(musicnote.chain), plain)
+            self.assertEqual(self.heard(), times)
+            for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+                musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+            musicnote.cols_var.set("9")
+            self.check_make_song()
+
+    def heard(self):
+        """[(second, keys)] of every play, following the links from delay 1."""
+        out, todo, plays = {}, [(0, musicnote.chain[0].value_cs)], []
+        for a, b in timing.chain_edges(musicnote.chain):
+            out.setdefault(a, []).append(b)
+        while todo:
+            i, at = todo.pop()
+            if musicnote.chain[i].tick is not None:
+                plays.append((at / 100, musicnote.notes_by_tick[musicnote.chain[i].tick]))
+            todo += [(j, at + musicnote.chain[j].value_cs) for j in out.get(i, ())]
+        return sorted(plays)
+
+    # ---- another chain option on a song that is built already ----
+    def build(self, links):
+        """Make Song on a grid with these links: the links it leaves."""
+        musicnote.update_mapping()
+        events.clear()
+        musicnote.play_song_thread(self.settings)
+        links, notes = self.play_in_game(links)
+        used = {pair for pair in links if max(pair) < len(musicnote.chain)}   # spare delays may stand after the song
+        self.assertEqual((used, notes), (set(timing.chain_edges(musicnote.chain)), self.planned_notes()))
+        musicnote.root.update()   # the progress label
+        return links
+
+    def test_a_built_normal_chain_is_not_taken_for_a_built_exact_one(self):
+        musicnote.load_song(self.save_notes((49, 40), (99, 41), (100, 42), (149, 43)))   # the same steps, other links
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.build([(0, 1), (1, 2), (2, 3)])
+        self.assertIn("done", musicnote.build_progress_var.get())
+        steps = timing.plan_batches(musicnote.chain, musicnote.notes_by_tick)
+        musicnote.chain_btns["exact"].invoke()
+        self.assertEqual(timing.plan_batches(musicnote.chain, musicnote.notes_by_tick), steps)
+        self.assertNotIn("done", musicnote.build_progress_var.get())
+        musicnote.chain_btns["normal"].invoke()
+        self.assertIn("done", musicnote.build_progress_var.get())
+
+    def test_another_option_after_clear_song_also_removes_the_links_of_the_old_one(self):
+        self.load_repeating(True)
+        links = self.build([(i, i + 1) for i in range(31)])   # 32 delays stand there, 24 are used
+        musicnote.clear_song_thread(self.settings)
+        musicnote.repeat_btn.invoke()
+        links = self.build(links)
+        self.assertEqual(links, {(i, i + 1) for i in range(31)})
+        musicnote.clear_song_thread(self.settings)
+        self.build(links)
+        self.assertNotIn(UNBIND, self.clicks())   # nothing is left to undo
+
+    def test_a_shorter_song_after_clear_song_starts_no_delay_past_its_end(self):
+        self.load_repeating(True)
+        links = self.build([(i, i + 1) for i in range(31)])   # the repeated part stands on delays 15-24
+        musicnote.clear_song_thread(self.settings)
+        musicnote.load_song(self.save_notes(*[(50 * i - 1, 40) for i in range(1, 14)]))
+        links = self.build(links)
+        self.assertLessEqual({(a, b) for a, b in links if a < 13 <= b}, {(12, 13)})
+
+    def test_linking_cut_off_remembers_old_and_new_links(self):
+        self.load_repeating(True)
+        self.build([(i, i + 1) for i in range(31)])
+        odd = set(musicnote.saved["linked"])
+        self.assertLessEqual(set(timing.odd_delays(musicnote.chain)), odd)
+        musicnote.clear_song_thread(self.settings)
+        musicnote.repeat_btn.invoke()
+        musicnote.update_mapping()
+        events.clear()
+        self.stop_after_clicks(5, musicnote._on_f7)
+        with self.assertRaises(musicnote.Interrupted):
+            musicnote.play_song_thread(self.settings)
+        self.assertEqual(set(checkpoint.load_state(musicnote.STATE_PATH)[0]["linked"]), odd)
+
+    def test_make_song_asks_for_a_clean_grid_when_something_else_was_built_before(self):
+        self.load_repeating(False)
+        for i, name in enumerate(n for n, need in musicnote.required_counts.items() if need):
+            musicnote.note_positions[name] = [(10 + 10 * i, 500)]
+        self.build([(i, i + 1) for i in range(31)])
+        musicnote.repeat_btn.invoke()
+        self.answer(False)
+        musicnote.make_song_btn.invoke()
+        self.assertIn("Clear Song", self.questions[0])
+        self.assertEqual(musicnote.job_var.get(), "")
+        self.answer(True)
+        musicnote.make_song_btn.invoke()
+        self.assertEqual((len(self.questions), musicnote.job_var.get()), (1, "build"))
+        musicnote.make_song_btn.invoke()
+        self.assertEqual(len(self.questions), 1)   # answered once
+
+    def save_notes(self, *notes):
+        song = pynbs.new_file(tempo=100.0)
+        song.notes = [pynbs.Note(tick, 0, 0, key) for tick, key in notes]
+        path = os.path.join(tempfile.mkdtemp(), "notes.nbs")
+        song.save(path)
+        return path
+
+    def test_the_picked_chain_is_saved_and_repeats_of_an_older_version_stay_on(self):
+        self.assertIn("chain", musicnote._saved_vars())
+        self.assertIn("repeat", musicnote._saved_vars())
+        for saved_settings, expected in (({}, ("normal", False)), ({"repeat": True}, ("normal", True)),
+                                         ({"repeat": True, "chain": "exact"}, ("exact", True)), ({"chain": "?"}, ("normal", False)),
+                                         ({"repeat": False, "chain": "repeats"}, ("exact", True))):   # one choice of three
+            musicnote.chain_var.set("normal")
+            musicnote.repeat_var.set(False)
+            state = checkpoint.default_state()
+            state["settings"].update(saved_settings)
+            checkpoint.save_state(musicnote.STATE_PATH, state)
+            musicnote.restore_state()
+            self.assertEqual((musicnote.chain_var.get(), musicnote.repeat_var.get()), expected, saved_settings)
+
+    def test_the_log_gives_only_the_reasons_this_song_has_empty_delays_for(self):
+        musicnote.chain_var.set("exact")
+        musicnote.notes_only_var.set(False)
+
+        def load(*notes):   # (tick at 100 t/s, instrument: 0 = note block, 16 = jet)
+            song = pynbs.new_file(tempo=100.0)
+            song.instruments = [pynbs.Instrument(16, "random jetsound", "")]
+            song.notes = [pynbs.Note(tick, 0, instrument, 45, pitch=100) for tick, instrument in notes]
+            path = os.path.join(tempfile.mkdtemp(), "empty.nbs")
+            song.save(path)
+            musicnote.load_song(path)
+            return next(line for line in self.output().splitlines() if line.startswith("Delay blocks needed"))
+        self.assertNotIn("empty", load((49, 0), (99, 0)))
+        self.assertIn("(1 empty: long gap)", load((49, 0), (1549, 0)))
+        self.assertIn("(1 empty: start)", load((49, 0), (50, 0)))
+        self.assertIn("(1 empty: jet)", load((49, 0), (299, 16)))
+        self.assertIn("(3 empty: start, long gap, jet)", load((49, 0), (50, 0), (1549, 0), (1849, 16)))
+        self.load_repeating(True)
+        self.assertIn("(2 empty: repeats)", self.output())
+
+
+
+    def test_item_points_come_back_after_a_restart(self):
+        self.studio_song()
+        musicnote.note_positions["door wooden G13"] = [(50, 500)]
+        musicnote.save_all()
+        musicnote.clear_points()
+        musicnote.restore_state()
+        self.assertEqual(musicnote.note_positions["door wooden G13"], [(50, 500)])
 
     def test_fix_on_a_song_not_built_here_asks_first(self):
         musicnote.fix_delay_var.set("2")
