@@ -36,6 +36,17 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(state["settings"], {"fps": 60, "nudge_px": 2.4})
         self.assertEqual(state["version"], 2)
 
+    def test_the_relinked_delays_are_kept_and_a_damaged_list_is_refused(self):
+        state = checkpoint.default_state()
+        self.assertEqual(state["linked"], [])
+        state["linked"] = [3, 7]
+        checkpoint.save_state(self.path, state)
+        self.assertEqual(checkpoint.load_state(self.path)[0]["linked"], [3, 7])
+        for damaged in ("3", [-1], [1.5]):
+            state["linked"] = damaged
+            with self.assertRaises(ValueError):
+                checkpoint.save_state(self.path, state)
+
     def test_waits_saved_in_seconds_become_milliseconds(self):
         os.makedirs(self.folder)
         with open(self.path, "w") as handle:

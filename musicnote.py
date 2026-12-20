@@ -351,10 +351,10 @@ def load_nbs():
         load_song(file_path)
 
 def load_song(file_path):
-    global chain, song_name, planned_mode
+    global chain, song_name, planned
 
     try:
-        mode = chain_var.get()
+        mode, repeat = options = chain_var.get(), repeat_var.get()
         song = pynbs.read(file_path)
         tempo = float(song.header.tempo)
         custom = {16 + i: getattr(inst, 'name', '') for i, inst in enumerate(song.instruments)}
@@ -383,9 +383,9 @@ def load_song(file_path):
                 keys_by_tick.setdefault(n.tick, []).append(name)
         new_chain = timing.plan_chain(keys_by_tick, tempo, tempo_changes, held, mode == "normal")
         late = [cs for cs in timing.late_cs(new_chain, tempo, tempo_changes) if cs] if mode == "normal" else []
-        straight = len(new_chain)
+        straight, branches = len(new_chain), any(c.to is not None for c in new_chain)
         why_empty = _why_empty(new_chain)
-        if mode == "repeats":
+        if repeat:
             new_chain = timing.fold_repeats(new_chain, keys_by_tick)
     except Exception as e:
         output_text.insert(tk.END, f"Failed to load NBS file: {e}\n")
@@ -394,7 +394,7 @@ def load_song(file_path):
 
     notes_by_tick.clear()
     notes_by_tick.update(keys_by_tick)
-    chain, planned_mode = new_chain, mode
+    chain, planned = new_chain, options
     song_name = os.path.basename(file_path)
 
     compute_required_counts()
@@ -412,18 +412,22 @@ def load_song(file_path):
     if len(chain) < straight:
         output_text.insert(tk.END, f"Repeats: {straight - len(chain)} delays saved ({straight} -> {len(chain)}). "
                                    "Its long delays are the pause while the repeated part plays from the end of the grid; "
-                                   "pick another chain before building if you do not want them.\n")
+                                   "untick Repeats before building if you do not want them.\n")
+    elif repeat:
+        output_text.insert(tk.END, "Repeats: nothing repeats enough in this song to save delays\n")
+    line = all(c.to is None for c in chain)
     if mode == "normal":
-        output_text.insert(tk.END, "Chain: Normal, one line left to right, " + (
+        output_text.insert(tk.END, f"Chain: Normal, {'one line left to right, ' if line else ''}" + (
             f"{len(late)} note(s) play up to {max(late) / 100:.2f} s late (too close to the one before); "
             f'pick "{CHAINS["exact"]}" for exact times\n' if late else "every note on time\n"))
-    elif all(c.to is None for c in chain):
-        output_text.insert(tk.END, f"Chain: {CHAINS[mode]}, but this song has none: the same line as Normal\n")
     else:
-        output_text.insert(tk.END, f"Chain: {CHAINS[mode]}. Chain the delays left to right as always. "
-                                   "These work differently, Make Song links them for you:\n")
-        for line in _link_lines():
-            output_text.insert(tk.END, f"  {line}\n")
+        output_text.insert(tk.END, f"Chain: {CHAINS[mode]}, " + (
+            "every note at its exact time\n" if branches else "but this song has none: the same as Normal\n"))
+    if not line:
+        output_text.insert(tk.END, "Chain the delays left to right as always. These work differently, "
+                                   "Make Song links them for you:\n")
+        for text in _link_lines():
+            output_text.insert(tk.END, f"  {text}\n")
     jets = timing.held_cells(chain)
     if jets:
         output_text.insert(tk.END, f"Jets sound while their delay is on: set these to the normal mode (not Legacy): "
@@ -849,9 +853,14 @@ def _estimate(part, todo):
                                     _number(wait_per_100_conn_var) / 100000)
     return timing.delay_seconds(todo, frame, _number(value_field_wait_var) / 1000, _number(wait_per_delay_var) / 1000)
 
+def _cells_to_link(first):
+    """Delays Make Song from number `first` unbinds and links before the notes: those that are not one straight line, and
+    those that were not in what the macro built here before (a grid laid again does not mind)."""
+    return sorted(set(timing.odd_delays(chain, first - 1)) | {i for i in saved["linked"] if first - 1 <= i < len(chain)})
+
 def _link_estimate(first):
-    """Seconds Make Song from delay number `first` takes to link the delays that are not one straight line."""
-    odd = timing.odd_delays(chain, first - 1)
+    """Seconds Make Song from delay number `first` takes for those links."""
+    odd = _cells_to_link(first)
     if not odd:
         return 0
     counts = [len(odd)] + [len(sources) for sources, _ in timing.link_groups(chain, odd)]
@@ -875,7 +884,9 @@ def _paint_plan():
 def _build_plan(first):
     """Make Song from delay number `first`: steps (batches), plan id and how many steps are connected."""
     batches = timing.plan_batches(chain, notes_by_tick, first - 1)
-    plan_id = checkpoint.fingerprint(batches)
+    # the same steps with other links are another build; a straight line keeps the id that older versions saved
+    links = [cell.to for cell in chain]
+    plan_id = checkpoint.fingerprint((batches, links) if any(to is not None for to in links) else batches)
     entry = saved["progress"].get("build")
     return batches, plan_id, (entry["done"] if entry and entry["id"] == plan_id else 0)
 
@@ -947,6 +958,14 @@ def _ask_where_to_build():
     batches, _, done = _build_plan(first)
     total = len(batches)
     if done <= 0:
+        entry = saved["progress"].get("build")
+        if entry and entry["done"]:  # another song, chain option or first delay
+            if not messagebox.askyesno(
+                    "Make Song", "Something else was built here before (another song, or other Chain / Repeats options).\n\n"
+                    "Is the grid clean now: did you run Clear Song, or is it a new grid? Connecting a pair that is already "
+                    "connected REMOVES it.", default="no", parent=root):
+                return False
+            _reset_build_progress()
         return True
     warning = "Only on a clean grid: connecting a pair that is already connected REMOVES it."
     if done < total:
@@ -968,7 +987,7 @@ def _saved_vars():
     return {"fps": expected_fps_var, "base_ms": wait_base_var,
             "per_delay_ms": wait_per_delay_var, "per_100_conn_ms": wait_per_100_conn_var,
             "tool6_open_ms": delay_tool_wait_var, "value_wait_ms": value_field_wait_var,
-            "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "chain": chain_var,
+            "skew_x": skew_x_var, "skew_y": skew_y_var, "open_tool": open_tool_var, "chain": chain_var, "repeat": repeat_var,
             "always_on_top": always_on_top_var, "log": log_enabled_var, "advanced": advanced_var,
             "dot_size": dot_size_var}
 
@@ -1033,8 +1052,9 @@ def restore_state():
     for name, var in _saved_vars().items():
         if name in saved["settings"]:
             var.set(saved["settings"][name])
-    if "chain" not in saved["settings"] and saved["settings"].get("repeat"):  # v3.0 had only a Repeats tick
-        chain_var.set("repeats")
+    if chain_var.get() == "repeats":  # the first v3.1 had one choice of three
+        chain_var.set("exact")
+        repeat_var.set(True)
     if chain_var.get() not in CHAINS:
         chain_var.set("normal")
     saved_colours = saved["settings"].get("paint_colours")  # a damaged one must not cost the saved points
@@ -1415,6 +1435,8 @@ def _select_and_click(cells, target, wait_s=0):
 
 def _run_steps(steps, title, settings, connections):
     """Click through [(delays, target)]. Starting over is safe, as the first step unbinds. False = paused."""
+    linked = steps[0][0]
+    _remember_links(linked, done=False)
     for n, (cells, target) in enumerate(steps, 1):
         if pause_event.is_set():
             _put_tool_away(settings, '4')
@@ -1434,7 +1456,16 @@ def _run_steps(steps, title, settings, connections):
             _log(f"{title} was cut off: clear the selection in game (press 4 twice), then start it again "
                  "(safe to repeat).\n")
             raise
+    _remember_links(linked, done=True)
     return True
+
+def _remember_links(cells, done):
+    """Save which delays have other links than a left to right chain: Make Song undoes them when the plan changes.
+    Until these cells are done, both their old and new links may stand there."""
+    with state_lock:
+        left = set(saved["linked"]) - (set(cells) if done else set())
+        saved["linked"] = sorted(left | set(timing.odd_delays(chain)) & set(cells))
+        checkpoint.save_state(STATE_PATH, saved)
 
 
 def play_song_thread(settings, first=1):
@@ -1452,10 +1483,10 @@ def play_song_thread(settings, first=1):
     if settings["open_tool"]:
         equip_tool(4)
         guard.wait(settings["tool6_open_s"])
-    # first the links of repeats and of notes under 0.05 s apart, while no note is connected yet: Unbind removes notes too
-    odd = timing.odd_delays(chain, first - 1) if done == 0 else []
+    # first the links of repeats and of notes under 0.05 s apart (also of the plan built before), while no note is connected yet: Unbind removes notes too
+    odd = _cells_to_link(first) if done == 0 else []
     if odd:
-        _log(f"Linking the delays that are not one straight line: {_numbers(odd)}\n")
+        _log(f"Linking delays (not one straight line now, or before): {_numbers(odd)}\n")
         log.info("link delays: %s", _numbers(odd))
         if not _run_steps(_relink_steps(odd), "Make Song: linking delays", settings, 0):
             return
@@ -1777,11 +1808,11 @@ skew_x_var = tk.DoubleVar(value=0.0)
 skew_y_var = tk.DoubleVar(value=0.0)
 expected_fps_var = tk.IntVar(value=30)      # lowest expected in-game FPS: 1 frame = 1/FPS
 open_tool_var = tk.BooleanVar(value=False)  # off: the player already holds tool 3 / 4 / 6
-# normal = always one line left to right (close notes late, no jets); exact = branches for notes under 0.05 s apart;
-# repeats = exact, and a repeated phrase is built once and started from each place
-CHAINS = {"normal": "Normal", "exact": "0.01 s notes", "repeats": "Repeats"}
+# normal = notes under 0.05 s apart are moved to 0.05 s (no branches, no jets); exact = they branch and play on time
+CHAINS = {"normal": "Normal", "exact": "0.01 s notes"}
 chain_var = tk.StringVar(value="normal")
-planned_mode = "normal"   # the mode of the loaded song's chain
+repeat_var = tk.BooleanVar(value=False)   # with either chain: a repeated phrase is built once and started from each place
+planned = ("normal", False)   # the two options the loaded song's chain was planned with
 # the song is planned without its game sounds (items, jets). shortcut: always on and not saved, until they are tested in game
 notes_only_var = tk.BooleanVar(value=True)
 log_enabled_var = tk.BooleanVar(value=False)
@@ -1808,10 +1839,11 @@ def show_advanced():
         for box in (advanced_frame, *start_at_boxes):
             box.grid() if advanced_var.get() else box.grid_remove()
 
-def chain_picked():
-    """Another chain: the loaded song is planned again."""
+def plan_option_picked():
+    """Another chain, or Repeats on / off: the loaded song is planned again."""
     if _warn_if_run_active("change the chain"):
-        chain_var.set(planned_mode)
+        chain_var.set(planned[0])
+        repeat_var.set(planned[1])
     elif saved["song_path"]:
         load_song(saved["song_path"])
 
@@ -1825,9 +1857,12 @@ plan_options = tk.Frame(run_box)
 plan_options.grid(row=0, column=1, columnspan=2, sticky="w", padx=8)
 tk.Label(plan_options, text="Chain:").grid(row=0, column=0)
 chain_btns = {}
-for mode, what in (("normal", " (left to right)"), ("exact", " (exact)"), ("repeats", " (fewer delays)")):
-    chain_btns[mode] = tk.Radiobutton(plan_options, text=CHAINS[mode] + what, variable=chain_var, value=mode, command=chain_picked)
+for mode, what in (("normal", " (left to right)"), ("exact", " (exact)")):
+    chain_btns[mode] = tk.Radiobutton(plan_options, text=CHAINS[mode] + what, variable=chain_var, value=mode,
+                                      command=plan_option_picked)
     chain_btns[mode].grid(row=0, column=len(chain_btns), padx=(0, 6))
+repeat_btn = tk.Checkbutton(plan_options, text="Repeats (fewer delays)", variable=repeat_var, command=plan_option_picked)
+repeat_btn.grid(row=0, column=3, padx=(12, 0))
 notes_only_btn = tk.Checkbutton(plan_options, text="Notes only (game sounds are not supported yet)", variable=notes_only_var,
                                 state="disabled")
 notes_only_btn.grid(row=1, column=0, columnspan=4, sticky="w")

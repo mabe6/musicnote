@@ -28,7 +28,7 @@ The old [video tutorial](https://www.youtube.com/watch?v=kC2M0NdMaAI) by [cookie
 3. **Place the note blocks.** A button such as `A15: 0/3` means the song needs 3 blocks of that note.
 4. **Save the points:** put the mouse on the spot in the game and press **F5**. First the top left and bottom right delay of the grid, then each note block. The line at the top of the window says what comes next.
 5. **Enter Columns and Rows** of your delay grid. Press F8 to check the points; adjust **Skew X / Y** if they are off. If single dots still miss their blocks, tick **Move red dots with the mouse** and drag each one onto its delay block (setting a corner again puts all dots back).
-6. **Make Song** (tool 4) → press F6 in Roblox. It starts with the delays that do not simply start the next one (the log lists them; a Normal chain has none) and links them for you, then it connects the notes.
+6. **Make Song** (tool 4) → press F6 in Roblox. It starts with the delays that do not simply start the next one (the log lists them; a Normal chain without Repeats has none) and links them for you, then it connects the notes.
 7. If a delay still sounds wrong, run **Fix delay** on it. You can type several at once, e.g. `1-100,102,103`. In the log, `delay 4 -> 5-6` means delay 4 starts delays 5 and 6, `delay 5 -> nothing` means delay 5 starts no other delay.
 8. **Set Delays** (tool 6) → press F6.
 9. Optional: **Paint Delays** (tool 3, hexagon palette open; if you see the colour wheel, click "Less") → press F6.
@@ -37,10 +37,10 @@ Hold the right tool yourself, or tick **Press tool key (3 / 4 / 6) at start**.
 
 ## Options
 
-- **Chain:** how the delays start each other. You always place and chain them left to right; pick one before **Make Song**:
+- **Chain:** how the delays start each other. You always place and chain them left to right; pick one before **Make Song**. If you change it (or Repeats) on a song that is built already, run **Clear Song** first; **Make Song** then also removes the links of the old choice:
   - **Normal:** one line, no other links. The simplest, good for tutorials. Notes closer than 0.05 s play 0.05 s apart and the next gaps make up for it; the log says how many are late and by how much. Very dense songs get far too slow this way.
   - **0.01 s notes:** every note at its exact time, also notes 0.01 s apart. **Make Song** adds the links this needs. A song without such notes gives the same line as Normal.
-  - **Repeats:** a repeated part is built only once, so you need fewer delays. Also exact for 0.01 s notes. **Make Song** links the repeated parts; the long delays are the pause while such a part plays.
+- **Repeats:** a tick of its own, works with both chains. A repeated part is built only once, so you need fewer delays. **Make Song** links the repeated parts; the long delays are the pause while such a part plays.
 - **Notes only:** always on for now. Game sounds and jets in a song are left out, as building them is not supported yet.
 - **Colours...:** change the colour of any delay time.
 - **Lowest FPS in game:** the macro's speed follows it. Lower it if clicks get lost.
@@ -63,7 +63,7 @@ The macro reads `.nbs` files ([Note Block Studio](https://noteblock.studio)). On
 
 A custom instrument is a game sound (as BABFT Note Studio saves them). These are left out for now.
 
-With **0.01 s notes** or **Repeats**, notes closer together than 0.05 s (the shortest delay) are still played on time: they hang off one earlier delay, so two delays started together, 0.01 s apart in value, play 0.01 s apart.
+With **0.01 s notes**, notes closer together than 0.05 s (the shortest delay) are still played on time: they hang off one earlier delay, so two delays started together, 0.01 s apart in value, play 0.01 s apart.
 
 You can find songs at [Online Sequencer](https://onlinesequencer.net/sequences?sort=2&search=piano): download the MIDI, import it in Note Block Studio and save as `.nbs`.
 

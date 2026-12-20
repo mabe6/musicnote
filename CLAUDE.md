@@ -244,11 +244,19 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   krok Make Song (te same kliki co Fix), nuty co 0,01 s, przedmioty z gry, jety.
 - Exe: dist/music_macro_v3.1.exe (v3.0 jest wydane na GitHubie 2026-12-12); starsze i testowe w dist/old, opis wydania dist/opis_v3.1.md.
 
-- "Chain" (2026-12-20, v3.1): JEDEN wybór zamiast pól Repeats i "Straight chain" (użytkownik: "dlaczego są tak podobne w opisie i
-  nazwie"): Normal (domyślny; plan_chain(straight=True): jedna linia, nuty < 0,05 s co 0,05 s i odrabianie w następnych przerwach,
-  bez jetów, Cell.to zawsze None), 0.01 s notes (rozgałęzienia), Repeats (rozgałęzienia i powtórki). Piosenka bez gęstych nut i
-  powtórek daje w każdym trybie ten sam plan i log to mówi. Zapis: settings["chain"]; stare "repeat": true = Repeats. Na 163
-  piosenkach (tylko plan): 102 są proste w każdym razie; gęste pliki (Rush E) w Normal spóźniają się o dziesiątki sekund.
+- "Chain" i "Repeats" (2026-12-20, v3.1): DWIE niezależne opcje. Chain = co robić z nutami bliżej niż 0,05 s: Normal (domyślny;
+  plan_chain(straight=True): co 0,05 s i odrabianie w następnych przerwach, bez jetów) albo 0.01 s notes (rozgałęzienia). Repeats =
+  osobne pole działające z oboma (użytkownik: "repeats ma być zawsze dostępny nie jako opcja do wyboru z trzech tylko checkbox dla
+  nich obu"; jeden wybór z trzech i osobne "Straight chain" odrzucone). Zapis: settings["chain"], settings["repeat"].
+- Zmiana opcji na zbudowanej piosence (2026-12-20): id planu Make Song zawiera też łącza (Cell.to), gdy łańcuch nie jest prosty
+  (przedtem Normal i 0.01 s miały w 24 ze 163 piosenek ten sam id, więc "done" i pominięte łączenie). saved["linked"] = delaye, którym
+  makro dało inne łącza niż prosta linia; następny Make Song odpina i łączy też je, więc po Clear Song zmiana opcji nie zostawia
+  starych łączy (nie trzeba Fixa ze starej listy; świat zbudowany przed tą wersją nie ma tej listy). Make Song pyta o czystą
+  siatkę, gdy ostatnio budowano coś innego. Sprawdzone testem udającym grę, nie w grze.
+- Przegląd planowania 2026-12-20 (163 piosenki i 3200 losowych, oba łańcuchy z Repeats): czasy, wartości i łącza bez błędów.
+  Ryzyko niezmierzone: delay powtórki bywa odpalany 0-0,04 s po chwili, gdy przestaje być zajęty (113 z 20065 ponownych
+  odpaleń, 50 piosenek, ostatnie nuty fragmentu). W "The Field Of Hopes and Dreams" jeden taki z zapasem 0,01 s. Gdyby ginęła
+  ostatnia nuta powtórki: w fold_repeats.usable wymagać zapasu DELAY_MIN_CS (zmieni numery delayów zbudowanych piosenek).
 - Notes only jest od 2026-12-20 NA STAŁE włączone i wyszarzone (prośba użytkownika, "chwilowo": dźwięki z gry nie są jeszcze
   wspierane), niezapisywane. Kod przedmiotów i jetów zostaje, testy włączają go przez notes_only_var.set(False).
 
