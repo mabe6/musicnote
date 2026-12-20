@@ -1460,11 +1460,13 @@ def _run_steps(steps, title, settings, connections):
     return True
 
 def _remember_links(cells, done):
-    """Save which delays have other links than a left to right chain: Make Song undoes them when the plan changes.
+    """Save which delays have other links than a left to right chain, on both ends of the link (the delay it starts may
+    stand past the end of the next, shorter plan): Make Song undoes them when the plan changes.
     Until these cells are done, both their old and new links may stand there."""
     with state_lock:
         left = set(saved["linked"]) - (set(cells) if done else set())
-        saved["linked"] = sorted(left | set(timing.odd_delays(chain)) & set(cells))
+        odd = set(timing.odd_delays(chain)) & set(cells)
+        saved["linked"] = sorted(left | odd | {a for a, b in timing.chain_edges(chain) if b in odd})
         checkpoint.save_state(STATE_PATH, saved)
 
 

@@ -252,11 +252,17 @@ Zostało: 8 (opcje). Powtórzenia i kolorowanie zrobione (sekcje niżej).
   (przedtem Normal i 0.01 s miały w 24 ze 163 piosenek ten sam id, więc "done" i pominięte łączenie). saved["linked"] = delaye, którym
   makro dało inne łącza niż prosta linia; następny Make Song odpina i łączy też je, więc po Clear Song zmiana opcji nie zostawia
   starych łączy (nie trzeba Fixa ze starej listy; świat zbudowany przed tą wersją nie ma tej listy). Make Song pyta o czystą
-  siatkę, gdy ostatnio budowano coś innego. Sprawdzone testem udającym grę, nie w grze.
+  siatkę, gdy ostatnio budowano coś innego. saved["linked"] trzyma oba końce takiego łącza: gdy nowa piosenka jest krótsza, delay,
+  który odpalało, stoi już za jej końcem. Sprawdzone testem udającym grę, nie w grze.
 - Przegląd planowania 2026-12-20 (163 piosenki i 3200 losowych, oba łańcuchy z Repeats): czasy, wartości i łącza bez błędów.
   Ryzyko niezmierzone: delay powtórki bywa odpalany 0-0,04 s po chwili, gdy przestaje być zajęty (113 z 20065 ponownych
   odpaleń, 50 piosenek, ostatnie nuty fragmentu). W "The Field Of Hopes and Dreams" jeden taki z zapasem 0,01 s. Gdyby ginęła
   ostatnia nuta powtórki: w fold_repeats.usable wymagać zapasu DELAY_MIN_CS (zmieni numery delayów zbudowanych piosenek).
+- Symulacja budowy 2026-12-20 (E:\WORKSPACE\musicnote_build\simsongs.py, poza repo; `py -3.13 simsongs.py 8`, kilkanaście minut):
+  prawdziwe Make Song i Set Delays klikają w udawanej grze, potem to, co stoi, jest odgrywane i porównywane z plikiem piosenki, nie
+  z planem makra. 157 piosenek z Music (import studia: domyślny i z wszystkimi nutami), 4 kombinacje opcji, na czystej siatce i po
+  zmianie opcji: 2504 budowy, 0 błędów; celowo zepsute budowy zawsze wykryte. Ponowne odpalenia z zapasem 0-0,04 s nie giną
+  też przy narzucie 3 ms na delay. Nie obejmuje: lagu, zgubionych klików, prawdziwego działania gałęzi w grze.
 - Notes only jest od 2026-12-20 NA STAŁE włączone i wyszarzone (prośba użytkownika, "chwilowo": dźwięki z gry nie są jeszcze
   wspierane), niezapisywane. Kod przedmiotów i jetów zostaje, testy włączają go przez notes_only_var.set(False).
 

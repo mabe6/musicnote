@@ -1428,11 +1428,19 @@ class MacroTest(unittest.TestCase):
         self.build(links)
         self.assertNotIn(UNBIND, self.clicks())   # nothing is left to undo
 
+    def test_a_shorter_song_after_clear_song_starts_no_delay_past_its_end(self):
+        self.load_repeating(True)
+        links = self.build([(i, i + 1) for i in range(31)])   # the repeated part stands on delays 15-24
+        musicnote.clear_song_thread(self.settings)
+        musicnote.load_song(self.save_notes(*[(50 * i - 1, 40) for i in range(1, 14)]))
+        links = self.build(links)
+        self.assertLessEqual({(a, b) for a, b in links if a < 13 <= b}, {(12, 13)})
+
     def test_linking_cut_off_remembers_old_and_new_links(self):
         self.load_repeating(True)
         self.build([(i, i + 1) for i in range(31)])
         odd = set(musicnote.saved["linked"])
-        self.assertEqual(odd, set(timing.odd_delays(musicnote.chain)))
+        self.assertLessEqual(set(timing.odd_delays(musicnote.chain)), odd)
         musicnote.clear_song_thread(self.settings)
         musicnote.repeat_btn.invoke()
         musicnote.update_mapping()
